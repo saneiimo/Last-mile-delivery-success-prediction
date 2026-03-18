@@ -1,0 +1,286 @@
+from __future__ import annotations
+import re
+
+SLEEP_SECONDS: float = 1.05  # Respect rate limit (max 1 req/sec recommended)
+EVENT_DATETIME_FORMAT: str = "%Y-%m-%d %H:%M:%S"
+
+
+# If your province column sometimes has full names, map them to 2-letter codes.
+PROV_NAME_TO_CODE = {
+    "ONTARIO": "ON",
+    "QUEBEC": "QC",
+    "BRITISH COLUMBIA": "BC",
+    "ALBERTA": "AB",
+    "MANITOBA": "MB",
+    "SASKATCHEWAN": "SK",
+    "NOVA SCOTIA": "NS",
+    "NEW BRUNSWICK": "NB",
+    "NEWFOUNDLAND AND LABRADOR": "NL",
+    "PRINCE EDWARD ISLAND": "PE",
+    "YUKON": "YT",
+    "NORTHWEST TERRITORIES": "NT",
+    "NUNAVUT": "NU",
+}
+
+
+SUCCESSFUL_REASON_CODE = [
+    "SIGNATURE_RECV",
+    "SIGNATURE_RECV_BULK",
+]
+
+FAILURE_REASON_CODE = [
+    "NEXT_DAY",
+    "SAME_DAY",
+    "LEFT_MSG",
+    "NOT_HOME",
+    "NO_ADULT_TO_SIGN",
+    "NO_ANSWER",
+    "NOT_HOME",
+    "DOOR_DOCK_NOT_AVAIL",
+    "NEED_DELIV_DATE",
+    "NO_ACCESS",
+    "NO_RECIVER_AVAILABLE",
+    "NO_RECEIVER_AVAILABLE",
+]
+
+DLV_PCKP_CODES = [
+    "Delivery",
+    "Regular Pickup",
+    "Courier Pickup",
+    "Delivery - COS DG",
+    "Adhoc Pickup",
+    "6 - Door Knocker Left",
+    "Delivery - ASR - NO COS",
+    "Adhoc Pickup With Delivery",
+    "Regular Bulk Hub Express Pickup",
+    "1 - Closed",
+    "8 - Appointment Required",
+    "Closed",
+    "Not at Home",
+    "ASR Undeliverable",
+    "Not Accessible",
+    "I know they are closed",
+    "Picked up while l delivered",
+]
+
+
+# # Infohub reason codes treated as successful outcomes.
+# sccss_evnt = ["SIGNATURE_RECV", "ADHOC"]
+
+# # Scan Event values treated as delivery attempts.
+# dlvry_evnt = [
+#     "Delivery",
+#     "Delivery - COS DG",
+#     "6 - Door Knocker Left",
+#     "Delivery - ASR - NO COS",
+#     "1 - Closed",
+#     "8 - Appointment Required",
+#     "Closed",
+#     "Not at Home",
+#     "ASR Undeliverable",
+#     "Not Accessible",
+#     "I know they are closed",
+# ]
+
+# # Service Type values treated as pickup-related.
+# pckup_evnt = [
+#     "Call In Pickup",
+#     "Regular Pickup",
+#     "Regular Bulk Pickup (Express)",
+#     "Bulk Pickup",
+# ]
+
+
+# exc_evnt = [
+#     "Loaded for Delivery",
+#     "20 - Out For Delivery",
+#     "Out For Delivery",
+#     "Job List Clearing",
+#     "Unloaded from Vehicle",
+#     "REMOVED",
+#     "Cancelled by Cust",
+#     "Nothing to pickup",
+#     "Not My Route",
+# ]
+
+# Create normalization mappings for common street types and directions
+# These are standardized abbreviations - add more as needed
+STREET_DIR_MAPPING = {
+    # English cardinal
+    "EAST": "E",
+    "WEST": "W",
+    "NORTH": "N",
+    "SOUTH": "S",
+    # English intercardinal
+    "NORTHEAST": "NE",
+    "NORTHWEST": "NW",
+    "SOUTHEAST": "SE",
+    "SOUTHWEST": "SW",
+    "NORTH EAST": "NE",
+    "NORTH WEST": "NW",
+    "SOUTH EAST": "SE",
+    "SOUTH WEST": "SW",
+    # French cardinal
+    "EST": "E",
+    "OUEST": "O",
+    "NORD": "N",
+    "SUD": "S",
+    # French intercardinal
+    "NORD-EST": "NE",
+    "NORD EST": "NE",
+    "NORD OUEST": "NO",
+    "NORD-OUEST": "NO",
+    "SUD-EST": "SE",
+    "SUD EST": "SE",
+    "SUD OUEST": "SO",
+    "SUD-OUEST": "SO",
+    "NOREST": "NE",
+    "NORDOUEST": "NO",
+    "SUDEST": "SE",
+    "SUDOUEST": "SO",
+}
+
+STREET_TYP_MAPPING = {
+    # Core street types
+    "STREET": "ST",
+    "ROAD": "RD",
+    "AVENUE": "AVE",
+    "BOULEVARD": "BLVD",
+    "DRIVE": "DR",
+    "COURT": "CRT",
+    "CRESCENT": "CRES",
+    "CRESENT": "CRES",  # common typo of CRESCENT
+    "CIRCLE": "CIR",
+    "LANE": "LN",
+    "PLACE": "PL",
+    "TERRACE": "TER",
+    # Major roads
+    "HIGHWAY": "HWY",
+    "PARKWAY": "PKY",
+    "FREEWAY": "FWY",
+    "EXPRESSWAY": "EXPY",
+    "BYPASS": "BYP",
+    "ROUTE": "RTE",
+    # Community / residential
+    "HEIGHTS": "HTS",
+    "GARDENS": "GDNS",
+    "PROMENADE": "PROM",
+    "LOOKOUT": "LKOUT",
+    "ESTATES": "EST",
+    # Landscape / geography
+    "MOUNTAIN": "MTN",
+    # Urban / civic
+    "CENTRE": "CTR",
+    "CENTER": "CTR",
+    # Infrastructure
+    "BRIDGE": "BR",
+    "SIDEROAD": "SIDERD",
+    "CONCESSION": "CONC",
+    "CORNERS": "CRNRS",
+    "PATHWAY": "PTWAY",
+    "CIRCUIT": "CIRCT",
+    "DRIVEWAY": "DRWY",
+    "GATEWAY": "GTWY",
+    "EXTENSION": "EXTEN",
+    "PLATEAU": "PLAT",
+    "TURNABOUT": "TRNABT",
+    # French (Canada)
+    "CROISSANT": "CROIS",
+    "RUELLE": "RLE",
+    "IMPASSE": "IMP",
+    "AUTOROUTE": "AUT",
+    "SENTIER": "SENT",
+    "TERRASSE": "TSSE",
+    "DESSERTE": "DESSTE",
+    "CARREFOUR": "CARREF",
+}
+
+# ---------------------------------------------------------------------
+# Regex patterns for secondary address information
+# ---------------------------------------------------------------------
+# These patterns remove information that is useful for delivery execution
+# but not useful for identifying the base street against the master file.
+#
+# The intent is to remove things like:
+# - suite / unit / apartment numbers
+# - room / floor / level info
+# - buzzer / entry / gate / access codes
+#
+# This lets the matcher focus on the street itself rather than building-access
+# details that should not influence street-name matching.
+SECONDARY_ADDRESS_PATTERNS = [
+    # Unit/suite fragments: remove only the label + unit identifier.
+    # Examples removed: "UNIT 36-2510", "SUITE-17", "APT #4", "RM 12"
+    re.compile(
+        r"\b(?:APT|APARTMENT|UNIT|SUITE|STE|ROOM|RM|DEPT|DEPARTMENT|"
+        r"PH|PENTHOUSE|BLDG|BUILDING|LOT|TRLR|TRAILER)\b"
+        r"\s*[:#\-]?\s*#?\s*[A-Z0-9]+(?:-[A-Z0-9]+)?\b"
+    ),
+    # Floor/level fragments WITHOUT removing street words like UPPER HIGHLANDS.
+    # Examples removed: "FLOOR 2", "FL 3", "LEVEL-4", "BSMT"
+    re.compile(
+        r"\b(?:FLOOR|FLR|FL|LEVEL|LVL|BASEMENT|BSMT)\b"
+        r"(?:\s*[:#\-]?\s*#?\s*[A-Z0-9]+(?:-[A-Z0-9]+)?)?"
+    ),
+    # Access-code fragments.
+    re.compile(
+        r"\b(?:BUZZER|BUZ|ENTRY\s+CODE|ENTRYCODE|ACCESS\s+CODE|"
+        r"GATE\s+CODE|INTERCOM|DOOR\s+CODE|CODE)\b"
+        r"\s*[:#\-]?\s*#?\s*[A-Z0-9\-]+"
+    ),
+    # Standalone hash-unit fragments.
+    re.compile(r"(?<!\w)#\s*[A-Z0-9\-]+\b"),
+]
+
+
+# ---------------------------------------------------------------------------
+# Module-level column constants (Used in parse_address.py)
+# ---------------------------------------------------------------------------
+
+# Columns that uniquely identify a street record in the address-ranges master table.
+LOOKUP_COLUMNS: tuple[str, ...] = (
+    "country_cd",
+    "prov_stat_cd",
+    "municip_nam",
+    "fsa",
+    "post_cd",
+    "street_nam",
+    "street_typ",
+    "street_dir",
+)
+
+# Columns that uniquely identify a declared customer address in delivery attempts.
+# Serve as the primary merge key throughout the pipeline.
+DELIVERY_ADDRESS_COLUMNS: tuple[str, ...] = (
+    "postal_code",
+    "address_line",
+    "city",
+    "province",
+)
+
+# Canonical street-name metadata columns appended by add_street_name() to the declared addresses
+MATCH_RESULT_COLUMNS: tuple[str, ...] = (
+    "prov_stat_cd",
+    "municip_nam",
+    "street_nam",
+    "street_typ",
+    "street_dir",
+    "match_score",
+    "name_score",
+)
+
+# Street-name metadata columns expected by add_street_number() in addition to
+# DELIVERY_ADDRESS_COLUMNS.  Together they form a unique composite dedup key so
+# that addresses matched to different canonical streets are processed
+# independently.  Including these does not violate uniqueness because
+# add_street_name() appends them per unique declared address and then merges
+# them back to the delivery DataFrame.
+STREET_NAME_COLUMNS: tuple[str, ...] = MATCH_RESULT_COLUMNS
+
+# Output columns produced by extract_street_num() that are propagated back to
+# the delivery DataFrame after the street-number validation step.
+STREET_NUMBER_RESULT_COLUMNS: tuple[str, ...] = (
+    "street_num_numeric",
+    "street_num_flagged",
+    "street_num_status",
+)

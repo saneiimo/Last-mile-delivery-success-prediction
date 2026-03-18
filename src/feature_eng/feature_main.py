@@ -1,0 +1,88 @@
+"""Feature engineering utilities for customer attempt classification."""
+
+import pandas as pd
+import holidays
+import numpy as np
+from .time_features import add_time_features, add_holiday_flags
+from src.config.config import SUCCESSFUL_REASON_CODE, FAILURE_REASON_CODE
+
+
+def build_features(df: pd.DataFrame) -> pd.DataFrame:
+    df = add_time_features(df)
+    df = add_holiday_flags(df)
+    df = add_address_features(df)
+    df = add_seq_num(df)
+    df = add_label(df)
+    return df
+
+
+def add_address_features(df: pd.DataFrame) -> pd.DataFrame:
+    # Add Forward Sortation Area (FSA)
+    df["FSA"] = df["postal_code"].str[:3]
+    return df
+
+
+def add_seq_num(df: pd.DataFrame) -> pd.DataFrame:
+    # Sort within each route by scan time (earlier scan => smaller Seq Num)
+    tmp = df.copy().sort_values(
+        by=["terminal_id", "route_id", "event_datetime"],
+        ascending=[True, True, True],
+        na_position="last",
+        kind="mergesort",  # stable
+    )
+    # Seq Num per Route
+    tmp["seq_num"] = tmp.groupby(["event_date", "route_id"]).cumcount() + 1
+
+    # Write back to original dataframe order
+    df["seq_num"] = tmp["seq_num"].reindex(df.index).astype("Int64")
+    return df
+
+
+def add_label(
+    df: pd.DataFrame,
+    sccss_evnt: list[str] = SUCCESSFUL_REASON_CODE,
+    dlvry_evnt: list[str] = SUCCESSFUL_REASON_CODE + FAILURE_REASON_CODE,
+) -> pd.DataFrame:
+    """
+    Add binary label columns for attempt outcome and attempt type.
+
+    Label definitions:
+    - `ifFailed`: 1 when the attempt is unsuccessful, else 0.
+      Success is defined as `Event Reason Code` in `sccss_evnt`.
+    - `ifDelivery`: 1 for delivery attempts, 0 for pickup attempts.
+      Delivery is defined as `Scan Event` in `dlvry_evnt`.
+
+    Args:
+        df: Cleaned input DataFrame.
+        sccss_evnt: Event reason codes considered successful.
+        dlvry_evnt: Event reason codes considered delivery attempts.
+
+    Returns:
+        The input DataFrame with two inserted columns at the front:
+        `ifFailed` and `ifDelivery`.
+    """
+    # Mark successful attempts using Infohub reason code.
+    success = df["event_reason_code"].isin(sccss_evnt)
+    df.insert(
+        0,
+        column="ifFailed",
+        value=np.select([~success, success], [1, 0], default=np.nan),
+    )
+
+    # Mark delivery attempts using Scan Event and Service Type.
+    delivery = df["event_reason_code"].isin(dlvry_evnt)
+    df.insert(
+        1,
+        column="ifDelivery",
+        value=np.select([delivery, ~delivery], [1, 0], default=np.nan),
+    )
+
+    # Mark failed delivery attempts
+    failed_dvlry = df["ifDelivery"].eq(1) & df["ifFailed"].eq(1)
+    df.insert(
+        2,
+        column="ifFailed_dlvry",
+        value=np.select([failed_dvlry, ~failed_dvlry], [1, 0], default=np.nan),
+    )
+
+    return df
