@@ -19,6 +19,11 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
 def add_address_features(df: pd.DataFrame) -> pd.DataFrame:
     # Add Forward Sortation Area (FSA)
     df["FSA"] = df["postal_code"].str[:3]
+
+    # `if_attempted` is 1 when the parcel PIN was attempted on an earlier day, else 0.
+    first_attempt_date = df.groupby("pin")["event_date"].transform("min")
+    df["if_attempted"] = (df["event_date"] > first_attempt_date).astype("int8")
+
     return df
 
 

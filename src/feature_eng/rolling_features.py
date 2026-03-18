@@ -167,21 +167,31 @@ def add_rolling_fail_rate(
     metric_cols = agg_daily.columns[len(group_cols) :]
 
     # 2) Add lagged rolling aggregates per col_names.
-    rolling_daily = (
-        agg_daily.groupby(col_names, dropna=False, group_keys=True)
-        .apply(
-            _add_rolling_features,
+    # Compute rolling features by subgroup when grouping columns are provided.
+    if col_names:
+        rolling_daily = (
+            agg_daily.groupby(col_names, dropna=False, group_keys=True)
+            .apply(
+                _add_rolling_features,
+                time_window=time_window,
+                name_tag=name_tag,
+                include_weekends=include_weekends,
+                metric_cols=metric_cols,
+                agg_func=agg_func,
+            )
+            .reset_index(level=list(range(len(col_names))))
+            .reset_index(drop=True)
+        )
+    else:
+        # With no grouping columns, compute a single global rolling series.
+        rolling_daily = _add_rolling_features(
+            agg_daily,
             time_window=time_window,
             name_tag=name_tag,
             include_weekends=include_weekends,
             metric_cols=metric_cols,
             agg_func=agg_func,
-        )
-        .reset_index(
-            level=[_ for _ in range(len(col_names))]
-        )  # bring group keys back from index to columns
-        .reset_index(drop=True)
-    )
+        ).reset_index(drop=True)
 
     # Keep naming consistent with the aggregation used above.
     base_suffix = f"_{time_window}d" if time_window is not None else "_xpdng"
