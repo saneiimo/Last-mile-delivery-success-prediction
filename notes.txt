@@ -1,0 +1,12 @@
+Ideas for further development.
+Option A - Hierarchical Encoding
+Option B - Spatial Features: Lat/lon, Spatial Clustering, geohash, grid Encoding
+Option C - Embeddings: Learn vector representations for street names and postal codes
+
+Add recency rolling (Exponential decay) instead of simple rolling
+
+Interaction features such as route_id * time_of_day, postal_code * route_id
+
+Bayesian smoothing: failure_rate = (failures + alpha * global) / (total + alpha)
+
+Prior: A) single global prior, B) Hierarchical prior

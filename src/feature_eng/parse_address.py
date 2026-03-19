@@ -29,6 +29,98 @@ from src.config.config import (
 
 
 # ---------------------------------------------------------------------------
+# Public pipeline entry point
+# ---------------------------------------------------------------------------
+
+
+def parse_address(
+    delivery_df: pd.DataFrame,
+    *,
+    address_ranges_df: pd.DataFrame | None = None,
+    cache_address_ranges: bool = True,
+    name_score_threshold: float = 55.0,
+    delivery_columns: Sequence[str] = DELIVERY_ADDRESS_COLUMNS,
+    matched_columns: Sequence[str] = MATCH_RESULT_COLUMNS,
+    street_name_columns: Sequence[str] = STREET_NAME_COLUMNS,
+    result_columns: Sequence[str] = STREET_NUMBER_RESULT_COLUMNS,
+) -> pd.DataFrame:
+    """
+    Run the full address-parsing pipeline on a delivery-attempt DataFrame.
+
+    Sequentially applies street-name matching (:func:`add_street_name`) and
+    street-number extraction and validation (:func:`add_street_number`).  The
+    address-ranges master table is loaded and preprocessed once and shared
+    between both steps to avoid redundant I/O.
+
+    Parameters
+    ----------
+    delivery_df : pd.DataFrame
+            Delivery-attempt data containing customer-declared address fields.
+    address_ranges_df : pd.DataFrame | None, default None
+            Optional preprocessed address-ranges DataFrame.  When omitted, the
+            master file is loaded and preprocessed internally before being passed to
+            both pipeline steps.
+    cache_address_ranges : bool, default True
+            Whether :func:`load_address_ranges` should use its Parquet cache.
+            Ignored when ``address_ranges_df`` is supplied directly.
+    name_score_threshold : float, default 55.0
+            Minimum street-name fuzzy-match score required for a match to be
+            retained. Passed through to :func:`add_street_name`.
+    delivery_columns : Sequence[str], default DELIVERY_ADDRESS_COLUMNS
+            Columns that uniquely identify a declared customer address.  Used as the
+            merge key throughout the pipeline.
+    matched_columns : Sequence[str], default MATCH_RESULT_COLUMNS
+            Canonical street-name columns appended by :func:`add_street_name`.
+    street_name_columns : Sequence[str], default STREET_NAME_COLUMNS
+            Street-name metadata columns used as part of the deduplication key in
+            :func:`add_street_number`.  Should match ``matched_columns``.
+    result_columns : Sequence[str], default STREET_NUMBER_RESULT_COLUMNS
+            Street-number output columns appended by :func:`add_street_number`.
+
+    Returns
+    -------
+    pd.DataFrame
+            A copy of ``delivery_df`` enriched with canonical street-name metadata
+            and validated street-number fields.
+
+    Raises
+    ------
+    KeyError
+            If any required columns are absent from ``delivery_df``.
+    ValueError
+            If ``matched_columns`` overlaps with ``delivery_columns``.
+    """
+    # Load and preprocess the address-ranges master table once so both pipeline
+    # steps share the same in-memory object and avoid duplicate I/O.
+    if address_ranges_df is None:
+        address_ranges_df = load_address_ranges(cache=cache_address_ranges)
+        address_ranges_df = preprocess_address_ranges(address_ranges_df)
+
+    # Step 1: match declared addresses to canonical street names.
+    enriched_df = add_street_name(
+        delivery_df,
+        name_score_threshold=name_score_threshold,
+        delivery_columns=delivery_columns,
+        matched_columns=matched_columns,
+        address_ranges_df=address_ranges_df,
+    )
+
+    # Step 2: extract and validate street numbers using the street-name metadata
+    # appended in the previous step.
+    enriched_df = add_street_number(
+        enriched_df,
+        delivery_columns=delivery_columns,
+        street_name_columns=street_name_columns,
+        result_columns=result_columns,
+        address_ranges_df=address_ranges_df,
+    )
+
+    enriched_df = _compile_full_street_name(enriched_df)
+    enriched_df = enriched_df.rename(columns={"prov_stat_cd": "prov"})
+    return enriched_df
+
+
+# ---------------------------------------------------------------------------
 # Shared private helpers
 # ---------------------------------------------------------------------------
 
@@ -327,95 +419,3 @@ def add_street_number(
         how="left",
         on=list(delivery_columns),
     )
-
-
-# ---------------------------------------------------------------------------
-# Public pipeline entry point
-# ---------------------------------------------------------------------------
-
-
-def parse_address(
-    delivery_df: pd.DataFrame,
-    *,
-    address_ranges_df: pd.DataFrame | None = None,
-    cache_address_ranges: bool = True,
-    name_score_threshold: float = 55.0,
-    delivery_columns: Sequence[str] = DELIVERY_ADDRESS_COLUMNS,
-    matched_columns: Sequence[str] = MATCH_RESULT_COLUMNS,
-    street_name_columns: Sequence[str] = STREET_NAME_COLUMNS,
-    result_columns: Sequence[str] = STREET_NUMBER_RESULT_COLUMNS,
-) -> pd.DataFrame:
-    """
-    Run the full address-parsing pipeline on a delivery-attempt DataFrame.
-
-    Sequentially applies street-name matching (:func:`add_street_name`) and
-    street-number extraction and validation (:func:`add_street_number`).  The
-    address-ranges master table is loaded and preprocessed once and shared
-    between both steps to avoid redundant I/O.
-
-    Parameters
-    ----------
-    delivery_df : pd.DataFrame
-            Delivery-attempt data containing customer-declared address fields.
-    address_ranges_df : pd.DataFrame | None, default None
-            Optional preprocessed address-ranges DataFrame.  When omitted, the
-            master file is loaded and preprocessed internally before being passed to
-            both pipeline steps.
-    cache_address_ranges : bool, default True
-            Whether :func:`load_address_ranges` should use its Parquet cache.
-            Ignored when ``address_ranges_df`` is supplied directly.
-    name_score_threshold : float, default 55.0
-            Minimum street-name fuzzy-match score required for a match to be
-            retained. Passed through to :func:`add_street_name`.
-    delivery_columns : Sequence[str], default DELIVERY_ADDRESS_COLUMNS
-            Columns that uniquely identify a declared customer address.  Used as the
-            merge key throughout the pipeline.
-    matched_columns : Sequence[str], default MATCH_RESULT_COLUMNS
-            Canonical street-name columns appended by :func:`add_street_name`.
-    street_name_columns : Sequence[str], default STREET_NAME_COLUMNS
-            Street-name metadata columns used as part of the deduplication key in
-            :func:`add_street_number`.  Should match ``matched_columns``.
-    result_columns : Sequence[str], default STREET_NUMBER_RESULT_COLUMNS
-            Street-number output columns appended by :func:`add_street_number`.
-
-    Returns
-    -------
-    pd.DataFrame
-            A copy of ``delivery_df`` enriched with canonical street-name metadata
-            and validated street-number fields.
-
-    Raises
-    ------
-    KeyError
-            If any required columns are absent from ``delivery_df``.
-    ValueError
-            If ``matched_columns`` overlaps with ``delivery_columns``.
-    """
-    # Load and preprocess the address-ranges master table once so both pipeline
-    # steps share the same in-memory object and avoid duplicate I/O.
-    if address_ranges_df is None:
-        address_ranges_df = load_address_ranges(cache=cache_address_ranges)
-        address_ranges_df = preprocess_address_ranges(address_ranges_df)
-
-    # Step 1: match declared addresses to canonical street names.
-    enriched_df = add_street_name(
-        delivery_df,
-        name_score_threshold=name_score_threshold,
-        delivery_columns=delivery_columns,
-        matched_columns=matched_columns,
-        address_ranges_df=address_ranges_df,
-    )
-
-    # Step 2: extract and validate street numbers using the street-name metadata
-    # appended in the previous step.
-    enriched_df = add_street_number(
-        enriched_df,
-        delivery_columns=delivery_columns,
-        street_name_columns=street_name_columns,
-        result_columns=result_columns,
-        address_ranges_df=address_ranges_df,
-    )
-
-    enriched_df = _compile_full_street_name(enriched_df)
-    enriched_df = enriched_df.rename(columns={"prov_stat_cd": "prov"})
-    return enriched_df

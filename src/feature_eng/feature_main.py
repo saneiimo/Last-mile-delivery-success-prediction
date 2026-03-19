@@ -11,8 +11,14 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     df = add_time_features(df)
     df = add_holiday_flags(df)
     df = add_address_features(df)
-    df = add_seq_num(df)
+    df = add_route_sequence_features(df)
     df = add_label(df)
+    df = df.sort_values(
+        by=["terminal_id", "route_id", "event_datetime"],
+        ascending=[True, True, True],
+        na_position="last",
+        kind="mergesort",
+    )
     return df
 
 
@@ -27,19 +33,40 @@ def add_address_features(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def add_seq_num(df: pd.DataFrame) -> pd.DataFrame:
-    # Sort within each route by scan time (earlier scan => smaller Seq Num)
+def add_route_sequence_features(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Add route-order features based on scan time within each route-day.
+
+    Creates `seq_num` as the 1-based stop order and `route_progress_ratio`
+    as the normalized position of the stop within the route.
+    """
     tmp = df.copy().sort_values(
         by=["terminal_id", "route_id", "event_datetime"],
         ascending=[True, True, True],
         na_position="last",
-        kind="mergesort",  # stable
+        kind="mergesort",
     )
-    # Seq Num per Route
-    tmp["seq_num"] = tmp.groupby(["event_date", "route_id"]).cumcount() + 1
 
-    # Write back to original dataframe order
+    group_cols = ["event_date", "terminal_id", "route_id"]
+
+    # 1-based stop order within each terminal-route-day.
+    tmp["seq_num"] = tmp.groupby(group_cols).cumcount() + 1
+
+    # Number of stops observed in the same terminal-route-day.
+    tmp["route_stop_count"] = tmp.groupby(group_cols)["route_id"].transform("size")
+
+    # Normalized route position: first stop = 0, last stop = 1.
+    tmp["route_progress_ratio"] = np.divide(
+        tmp["seq_num"] - 1,
+        tmp["route_stop_count"] - 1,
+        out=np.zeros(len(tmp), dtype="float64"),
+        where=(tmp["route_stop_count"] - 1).to_numpy() > 0,
+    )
+
+    # Write features back in the original row order.
     df["seq_num"] = tmp["seq_num"].reindex(df.index).astype("Int64")
+    df["route_progress_ratio"] = tmp["route_progress_ratio"].reindex(df.index)
+
     return df
 
 

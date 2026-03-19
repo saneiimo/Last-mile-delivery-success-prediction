@@ -1,8 +1,46 @@
 from __future__ import annotations
+from datetime import time
 import re
+
+
+# Minimal daily workflow (solo work)
+# git status
+# git add .
+# git commit -m "what changed"
+# git push
 
 SLEEP_SECONDS: float = 1.05  # Respect rate limit (max 1 req/sec recommended)
 EVENT_DATETIME_FORMAT: str = "%Y-%m-%d %H:%M:%S"
+# Inclusive daily time window used to filter delivery attempts by time of day.
+# START_TIME = time(9, 0)
+# END_TIME = time(17, 0)
+START_TIME = None
+END_TIME = None
+
+# Used to round lat/lon to a fixed decimal points
+LATLON_PREC = 5
+
+# Bayesian smoothing and rolling feature calculation parameters
+GLOBAL_PRIOR_KEY = "global"
+ROLLING_FEATURES = {
+    "terminal": ["terminal_id"],
+    "FSA": ["FSA"],
+    "p_code": ["postal_code"],
+    "street": ["prov", "municip_nam", "full_street_name"],
+    "building": ["prov", "municip_nam", "full_street_name", "street_num_numeric"],
+    "route": ["terminal_id", "route_id"],
+    GLOBAL_PRIOR_KEY: [],
+}
+
+TIME_WINDOWS = [None, 1, 5, 10]
+ALPHA = {
+    "terminal": 50.0,
+    "FSA": 30.0,
+    "p_code": 20.0,
+    "street": 10.0,
+    "building": 5.0,
+    "route": 25.0,
+}
 
 
 # If your province column sometimes has full names, map them to 2-letter codes.
