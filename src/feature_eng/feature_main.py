@@ -8,17 +8,13 @@ from src.config.config import SUCCESSFUL_REASON_CODE, FAILURE_REASON_CODE
 
 
 def build_features(df: pd.DataFrame) -> pd.DataFrame:
+    print(" - Building Basic Features")
     df = add_time_features(df)
     df = add_holiday_flags(df)
     df = add_address_features(df)
     df = add_route_sequence_features(df)
     df = add_label(df)
-    df = df.sort_values(
-        by=["terminal_id", "route_id", "event_datetime"],
-        ascending=[True, True, True],
-        na_position="last",
-        kind="mergesort",
-    )
+
     return df
 
 

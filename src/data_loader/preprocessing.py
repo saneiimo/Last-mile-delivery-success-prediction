@@ -13,6 +13,37 @@ from src.config.config import (
 )
 
 
+def clean_data(
+    df: pd.DataFrame,
+    inc_evnt: list[str] = SUCCESSFUL_REASON_CODE + FAILURE_REASON_CODE,
+    prec: int = LATLON_PREC,
+    start_time: time | None = START_TIME,
+    end_time: time | None = END_TIME,
+) -> pd.DataFrame:
+    """
+    Run the full cleaning pipeline for RouteHistory data.
+
+    The pipeline:
+    1) Standardizes/cleans columns.
+    2) Filters to customer-attempt events.
+
+    Args:
+        df: Raw input DataFrame.
+        inc_evnt: Event names to retain.
+        prec: Decimal precision for coordinate rounding.
+
+    Returns:
+        Cleaned and filtered DataFrame.
+    """
+    print(" - Data Preprocessing")
+    df = format_cols(df, prec=prec)
+    df = filter_by_time_window(df, start_time=start_time, end_time=end_time)
+    df = customer_attempts(df, inc_evnt=inc_evnt)
+    print(f"✓ Data preprocessing finished successfully!\n")
+
+    return df
+
+
 def format_cols(df: pd.DataFrame, prec: int) -> pd.DataFrame:
     """
     Standardize and clean raw RouteHistory columns.
@@ -139,31 +170,3 @@ def filter_by_time_window(
         mask &= clock_time <= end_time
 
     return out.loc[mask].copy()
-
-
-def clean_data(
-    df: pd.DataFrame,
-    inc_evnt: list[str] = SUCCESSFUL_REASON_CODE + FAILURE_REASON_CODE,
-    prec: int = LATLON_PREC,
-    start_time: time | None = START_TIME,
-    end_time: time | None = END_TIME,
-) -> pd.DataFrame:
-    """
-    Run the full cleaning pipeline for RouteHistory data.
-
-    The pipeline:
-    1) Standardizes/cleans columns.
-    2) Filters to customer-attempt events.
-
-    Args:
-        df: Raw input DataFrame.
-        inc_evnt: Event names to retain.
-        prec: Decimal precision for coordinate rounding.
-
-    Returns:
-        Cleaned and filtered DataFrame.
-    """
-    df = format_cols(df, prec=prec)
-    df = filter_by_time_window(df, start_time=start_time, end_time=end_time)
-    df = customer_attempts(df, inc_evnt=inc_evnt)
-    return df

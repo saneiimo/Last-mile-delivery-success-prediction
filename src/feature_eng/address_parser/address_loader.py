@@ -23,18 +23,18 @@ def load_address_ranges(
 
     if cache and cache_path.exists():
         df = pd.read_parquet(cache_path)
-        print(f"--> Loaded Address ranges data from the Parquet file.")
+        print(f"\t\t--> Loaded Address ranges data from the Parquet file.")
         return df
 
     df = pd.read_csv(path, delimiter="|", low_memory=False)
-    print(f"--> Loaded Address ranges data from the CSV file.")
+    print(f"\t\t--> Loaded Address ranges data from the CSV file.")
 
     if cache:
         df_to_save = df.copy()
         obj_cols = df_to_save.select_dtypes(include="object").columns
         df_to_save[obj_cols] = df_to_save[obj_cols].astype(str)
         df_to_save.to_parquet(cache_path, index=False)
-
+    print(f"✓ Data loading finished successfully!\n")
     return df
 
 
