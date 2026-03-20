@@ -5,7 +5,8 @@ import re
 
 # Minimal daily workflow (solo work)
 # git status
-# git add .
+# git add ./ git add -p
+
 # git commit -m "what changed"
 # git push
 

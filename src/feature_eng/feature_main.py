@@ -1,30 +1,18 @@
 """Feature engineering utilities for customer attempt classification."""
 
 import pandas as pd
-import holidays
 import numpy as np
-from .time_features import add_time_features, add_holiday_flags
+from .time_features import _add_time_features, _add_holiday_flags
 from src.config.config import SUCCESSFUL_REASON_CODE, FAILURE_REASON_CODE
 
 
 def build_features(df: pd.DataFrame) -> pd.DataFrame:
     print(" - Building Basic Features")
-    df = add_time_features(df)
-    df = add_holiday_flags(df)
-    df = add_address_features(df)
+    df = _add_time_features(df)
+    df = _add_holiday_flags(df)
+    df = _add_address_features(df)
     df = add_route_sequence_features(df)
-    df = add_label(df)
-
-    return df
-
-
-def add_address_features(df: pd.DataFrame) -> pd.DataFrame:
-    # Add Forward Sortation Area (FSA)
-    df["FSA"] = df["postal_code"].str[:3]
-
-    # `if_attempted` is 1 when the parcel PIN was attempted on an earlier day, else 0.
-    first_attempt_date = df.groupby("pin")["event_date"].transform("min")
-    df["if_attempted"] = (df["event_date"] > first_attempt_date).astype("int8")
+    df = _add_label(df)
 
     return df
 
@@ -66,7 +54,18 @@ def add_route_sequence_features(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def add_label(
+def _add_address_features(df: pd.DataFrame) -> pd.DataFrame:
+    # Add Forward Sortation Area (FSA)
+    df["FSA"] = df["postal_code"].str[:3]
+
+    # `if_attempted` is 1 when the parcel PIN was attempted on an earlier day, else 0.
+    first_attempt_date = df.groupby("pin")["event_date"].transform("min")
+    df["if_attempted"] = (df["event_date"] > first_attempt_date).astype("int8")
+
+    return df
+
+
+def _add_label(
     df: pd.DataFrame,
     sccss_evnt: list[str] = SUCCESSFUL_REASON_CODE,
     dlvry_evnt: list[str] = SUCCESSFUL_REASON_CODE + FAILURE_REASON_CODE,

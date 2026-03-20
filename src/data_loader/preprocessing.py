@@ -26,6 +26,7 @@ def clean_data(
     The pipeline:
     1) Standardizes/cleans columns.
     2) Filters to customer-attempt events.
+    3) Filters by time window; keeps attempts where START_TIME ≤ time ≤ END_TIME
 
     Args:
         df: Raw input DataFrame.
@@ -42,6 +43,36 @@ def clean_data(
     print(f"✓ Data preprocessing finished successfully!\n")
 
     return df
+
+
+def filter_by_time_window(
+    df: pd.DataFrame,
+    start_time: time | None = None,
+    end_time: time | None = None,
+    datetime_col: str = "event_datetime",
+) -> pd.DataFrame:
+    """
+    Keep rows whose time-of-day in `datetime_col` falls within the given window.
+
+    The comparison uses only the clock time and ignores the calendar date.
+    If `start_time` or `end_time` is `None`, that side of the interval is left unbounded.
+    """
+    out = df.copy()
+
+    # Extract only the time component so filtering is independent of the date.
+    clock_time = out[datetime_col].dt.time
+
+    mask = pd.Series(True, index=out.index)
+
+    # Apply the lower bound when provided.
+    if start_time is not None:
+        mask &= clock_time >= start_time
+
+    # Apply the upper bound when provided.
+    if end_time is not None:
+        mask &= clock_time <= end_time
+
+    return out.loc[mask].copy()
 
 
 def format_cols(df: pd.DataFrame, prec: int) -> pd.DataFrame:
@@ -105,11 +136,11 @@ def format_cols(df: pd.DataFrame, prec: int) -> pd.DataFrame:
         r"\s*-\s*", " - ", regex=True
     )
 
-    # Ensure all postal codes are consist of 6 characters if they are not null
-    invalid = df["postal_code"].notna() & df["postal_code"].str.len().ne(6)
+    # Ensure all postal codes consist of 6 characters if they are not null
+    invld = df["postal_code"].notna() & df["postal_code"].str.len().ne(6)
 
-    if invalid.any():
-        bad_rows = df.index[invalid].tolist()
+    if invld.any():
+        bad_rows = df.index[invld].tolist()
         raise ValueError(f"Invalid postal_code at rows: {bad_rows}")
 
     # Remove exact duplicate rows
@@ -140,33 +171,3 @@ def customer_attempts(df: pd.DataFrame, inc_evnt: list[str]) -> pd.DataFrame:
         Filtered DataFrame containing only included events.
     """
     return df[df["event_reason_code"].isin(inc_evnt)].reset_index(drop=True)
-
-
-def filter_by_time_window(
-    df: pd.DataFrame,
-    start_time: time | None = None,
-    end_time: time | None = None,
-    datetime_col: str = "event_datetime",
-) -> pd.DataFrame:
-    """
-    Keep rows whose time-of-day in `datetime_col` falls within the given window.
-
-    The comparison uses only the clock time and ignores the calendar date.
-    If `start_time` or `end_time` is `None`, that side of the interval is left unbounded.
-    """
-    out = df.copy()
-
-    # Extract only the time component so filtering is independent of the date.
-    clock_time = out[datetime_col].dt.time
-
-    mask = pd.Series(True, index=out.index)
-
-    # Apply the lower bound when provided.
-    if start_time is not None:
-        mask &= clock_time >= start_time
-
-    # Apply the upper bound when provided.
-    if end_time is not None:
-        mask &= clock_time <= end_time
-
-    return out.loc[mask].copy()

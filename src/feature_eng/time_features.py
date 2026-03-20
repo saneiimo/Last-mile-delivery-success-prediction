@@ -5,7 +5,7 @@ import holidays
 import numpy as np
 
 
-def add_time_features(df: pd.DataFrame) -> pd.DataFrame:
+def _add_time_features(df: pd.DataFrame) -> pd.DataFrame:
     # Day name; Mon, Tue, ...
     df["event_day_name"] = df["event_datetime"].dt.day_name()
     # Date; 2025-08-16, ...
@@ -24,7 +24,7 @@ def add_time_features(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def add_holiday_flags(
+def _add_holiday_flags(
     df: pd.DataFrame,
     datetime_col: str = "event_datetime",
     province_col: str = "province",
