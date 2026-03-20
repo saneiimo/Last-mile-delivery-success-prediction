@@ -7,6 +7,21 @@ import re
 # git status
 # git add ./ git add -p
 
+# y - stage this hunk
+# n - do not stage this hunk
+# q - quit; do not stage this hunk or any remaining ones
+# a - stage this hunk and all later hunks in the file
+# d - do not stage this hunk or any later hunks in the file
+# K - leave this hunk undecided, see previous undecided hunk
+# j - leave this hunk undecided, see next undecided hunk
+# J - leave this hunk undecided, see next hunk
+# g - select a hunk to go to
+# / - search for a hunk matching regex
+# s - split the current hunk into smaller hunks
+# e - manually edit the current hunk
+# p - print the current hunk again
+# ? - show help
+
 # git commit -m "what changed"
 # git push
 
@@ -33,7 +48,20 @@ ROLLING_FEATURES = {
     GLOBAL_PRIOR_KEY: [],
 }
 
-TIME_WINDOWS = [None, 1, 5, 10]
+# Per-feature rolling-source policy.
+# True  -> compute rolling stats on "good addresses" only:
+#          good_mask = df["street_nam"].notna() & df["street_num_status"].eq("OK")
+# False -> compute rolling stats on all rows.
+# Note: regardless of compute source, features are merged back onto the full dataframe.
+ROLLING_DROP_POLICY = {
+    "terminal": False,
+    "FSA": False,
+    "p_code": True,
+    "street": True,
+    "building": True,
+    "route": False,
+    GLOBAL_PRIOR_KEY: False,
+}
 ALPHA = {
     "terminal": 50.0,
     "FSA": 30.0,
@@ -42,6 +70,9 @@ ALPHA = {
     "building": 5.0,
     "route": 25.0,
 }
+
+
+TIME_WINDOWS = [None, 1, 5, 10]
 
 
 # If your province column sometimes has full names, map them to 2-letter codes.

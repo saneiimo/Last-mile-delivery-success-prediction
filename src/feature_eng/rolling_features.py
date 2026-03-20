@@ -4,12 +4,20 @@ from collections.abc import Callable, Mapping, MutableSequence, Sequence
 
 import numpy as np
 import pandas as pd
-from src.config.config import ROLLING_FEATURES, TIME_WINDOWS, GLOBAL_PRIOR_KEY, ALPHA
+from src.config.config import (
+    ROLLING_FEATURES,
+    ROLLING_DROP_POLICY,
+    GLOBAL_PRIOR_KEY,
+    ALPHA,
+    TIME_WINDOWS,
+)
 
 
 # ---------------------------------------------------------------------------
 # Public pipeline entry point
 # ---------------------------------------------------------------------------
+
+
 def build_rolled_smoothed_fail_rates(
     df: pd.DataFrame,
     *,
@@ -18,7 +26,20 @@ def build_rolled_smoothed_fail_rates(
     include_weekends: bool = False,
 ) -> tuple[pd.DataFrame, list[str], list[str], list[str]]:
     """
-    Apply all rolling-fail-rate jobs, then add smoothed (Bayesian) fail-rate columns.
+    Build rolling numerator/denominator features, then add smoothed fail rates.
+
+    This wrapper supports per-job source policy:
+    - For jobs with `drop_bad_addresses_for_rolling=False`, rolling stats are
+      computed on the full dataframe and merged back onto the same dataframe.
+    - For jobs with `drop_bad_addresses_for_rolling=True`, rolling stats are
+      computed on a filtered "good-address" dataframe, then merged back onto the
+      full dataframe.
+
+    Notes
+    -----
+    - Jobs are grouped by `name_tag` only for progress logging.
+    - `itertools.groupby` requires contiguous keys, so jobs are sorted by
+      `name_tag` before iteration.
 
     Steps
     -----
@@ -56,19 +77,31 @@ def build_rolled_smoothed_fail_rates(
         # itertools.groupby only merges *consecutive* equal keys; sort by name_tag.
         jobs = sorted(jobs, key=lambda j: j["name_tag"])
 
+    # "Good address" policy used for compute_df when job requests dropping bad addresses.
+    good_mask = df["street_nam"].notna() & df["street_num_status"].eq("OK")
+    good_df = df.loc[good_mask].copy()
+
     for feature_name, group in groupby(jobs, key=lambda j: j["name_tag"]):
         print(f"\t\t--> Starting to add rolling features for {feature_name}.")
+
         for job in group:
-            df, *_rest = _add_rolling_fail_rate(
-                df,
+            drop_bad = bool(job.get("drop_bad_addresses_for_rolling", False))
+            compute_df = good_df if drop_bad else df
+
+            # Compute on compute_df, always merge onto full df.
+            df, *_rest = _add_rolling_feature(
+                compute_df,
+                target_df=df,
                 name_tag=job["name_tag"],
                 col_names=job["col_names"],
                 time_window=job["time_window"],
                 agg_func=agg_func,
                 include_weekends=include_weekends,
             )
+
         print(f"\t\t--> Finished adding rolling features for {feature_name}.\n")
 
+    # Add Bayesian-smoothed rates after all numerator/denominator columns exist.
     df, delivery_labels, failed_labels, rate_labels = _add_smoothed_fail_rates(
         df=df,
         jobs=jobs,
@@ -185,43 +218,43 @@ def _create_rolling_jobs(
     time_windows: list[int | None] = TIME_WINDOWS,
     global_key: str = GLOBAL_PRIOR_KEY,
     agg_func: str = "sum",
-) -> list[dict[str, str | list[str] | int | None]]:
+    drop_policy: Mapping[str, bool] = ROLLING_DROP_POLICY,
+) -> list[dict[str, object]]:
     """
-    Build job configs for rolling-feature runs.
-
-    `rolling_features` maps each `name_tag` to the list of `col_names`
-    later passed to `add_rolling_fail_rate()`. `time_windows` contains
-    the `time_window` values to compute for each feature definition.
-    `global_key` is the feature name that should only use `time_window=None`.
+    Build rolling job configs.
+    Each job includes:
+    - grouping columns and window settings
+    - output label names
+    - `drop_bad_addresses_for_rolling`: whether rolling stats should be computed
+      on good addresses only, then merged back to the full dataframe.
     """
-    output = []
+    output: list[dict[str, object]] = []
 
     for name, cols in rolling_features.items():
         windows = [None] if name == global_key else time_windows
+        drop_bad = bool(drop_policy.get(name, False))
         for window in windows:
             base_suffix = f"_{window}d" if window is not None else "_xpdng"
             metric_suffix = f"{base_suffix}_{agg_func}_{name}"
-            smoothed_fail_rate_label = f"fail_rate{base_suffix}_mean_{name}"
-
-            failed_deliveries_label = f"failed_deliveries{metric_suffix}"
-            tot_deliveries_label = f"deliveries{metric_suffix}"
             output.append(
                 {
                     "name_tag": name,
                     "col_names": cols,
                     "time_window": window,
-                    "tot_deliveries_label": tot_deliveries_label,
-                    "failed_deliveries_label": failed_deliveries_label,
-                    "smoothed_fail_rate_label": smoothed_fail_rate_label,
+                    "tot_deliveries_label": f"deliveries{metric_suffix}",
+                    "failed_deliveries_label": f"failed_deliveries{metric_suffix}",
+                    "smoothed_fail_rate_label": f"fail_rate{base_suffix}_mean_{name}",
+                    "drop_bad_addresses_for_rolling": drop_bad,
                 }
             )
 
     return sorted(output, key=lambda j: j["name_tag"])
 
 
-def _add_rolling_fail_rate(
-    df: pd.DataFrame,
+def _add_rolling_feature(
+    compute_df: pd.DataFrame,
     *,
+    target_df: pd.DataFrame | None = None,
     col_names: list[str],
     name_tag: str,
     time_window: int | None = 7,
@@ -229,76 +262,76 @@ def _add_rolling_fail_rate(
     include_weekends: bool = True,
 ) -> tuple[pd.DataFrame, pd.DataFrame, str, str]:
     """
-    Build daily rolling features and merge fail-rate back to row-level df.
-    Although the input dataframe is sorted by event_date, rolling windows are computed
-    by row order, not calendar dates. For example, a 3-day rolling value on Friday will
-    use Monday, Tuesday, and Thursday if Wednesday is missing.
+    Compute rolling delivery stats on `compute_df` and merge results onto `target_df`.
+
+    This supports two modes:
+    - Standard mode: `target_df is None` (or same as `compute_df`), so rolling
+      stats are computed and merged back on the same dataframe. This can be used
+      when rolling features are computed on 'street' or 'building' level.
+    - Policy mode (e.g., drop-bad-address jobs): rolling stats are computed on
+      a filtered `compute_df`, then merged onto the full `target_df`. This can be used
+      when rolling features are computed on 'FSA' or 'Terminal' level.
 
     Parameters
     ----------
-    col_names : List[str]
-        The name of the features we are computing rolling mean for (e.g., ['terminal_id', 'route_id'])
-        This functions group rows based on ["event_date"] + col_names
+    compute_df : pd.DataFrame
+        DataFrame used to compute daily aggregates and rolling features.
+    target_df : pd.DataFrame | None
+        DataFrame to merge computed rolling columns onto. If None, uses
+        `compute_df`.
+    col_names : list[str]
+        Grouping columns used with `event_date` (e.g., ['terminal_id', 'route_id']).
+        If empty, rolling is computed globally by date.
     name_tag : str
-        Used for naming the output metrics
+        Feature family tag used in output column names.
     time_window : int | None
-        Number of previous rows. If None, use expanding mean up to previous row.
-    min_per : bool
-        If true the min number of observations in window required to have a value
-        would be equal time_window, meaning that the first 'time_window' rows wouldn't
-        have a value, otherwise the min number of obs in window to have a value is 1.
-    include_weekends : bool
-        - include_weekends=True:
-            rolling is computed on all rows (row-count window).
-        - include_weekends=False:
-            rolling is computed on weekday rows only; weekend output remains NaN.
+        Number of previous rows in the rolling window. If None, uses expanding
+        window up to previous row (via shift(1)).
     agg_func : str | Callable
-        Aggregating function to be applied on the rolling window (e.g., "mean", "sum", "median", "max", "min")
+        Aggregation used for rolling (e.g., 'mean', 'sum', custom callable).
+    include_weekends : bool
+        Whether weekend rows participate in rolling computation.
 
     Returns
     -------
-    df_out : pd.DataFrame
-        Input df with fail-rate feature merged in.
-    rolling_daily : pd.DataFrame
-        Route-day dataframe with rolling features.
-    f_rate_colname : str
-        Name of the merged fail-rate column. Depends on name_tag and
-        time_window would be f"fail_rate{base_suffix}_mean_{name_tag}"
-        e.g., name_tag = 'terminal' and time_window = '7d' then the column name
-        would be 'fail_rate_7d_mean_terminal'
+    tuple[pd.DataFrame, pd.DataFrame, str, str]
+        - merged_df: `target_df` with rolling numerator/denominator columns merged
+        - rolling_daily: per-day grouped table with rolling columns
+        - num_col: numerator label (`failed_deliveries...`)
+        - den_col: denominator label (`deliveries...`)
     """
+    if target_df is None:
+        target_df = compute_df
 
     group_cols = ["event_date"] + col_names
     required_cols = {"ifFailed", "ifDelivery", "ifFailed_dlvry"}
-    missing = [c for c in required_cols if c not in df.columns]
+    missing = [c for c in required_cols if c not in compute_df.columns]
     if missing:
-        raise KeyError(f"Missing required columns: {missing}")
+        raise KeyError(f"Missing required columns in compute_df: {missing}")
 
-    if df["event_date"].dtype != "datetime64[ns]":
-        df["event_date"] = pd.to_datetime(df["event_date"])
+    # Ensure datetime for grouping/sorting logic.
+    if compute_df["event_date"].dtype != "datetime64[ns]":
+        compute_df["event_date"] = pd.to_datetime(compute_df["event_date"])
 
-    # 1) Build one row per route-day with daily operational counts.
-    agg_daily = df.groupby(group_cols, as_index=False, dropna=False).agg(
-        parcels=("ifFailed", "size"),
-        deliveries=("ifDelivery", "sum"),  # assumes ifDelivery in {0,1}
-        pickups=(
-            "ifDelivery",
-            lambda s: s.eq(0).sum(),
-        ),  # avoids counting NaN as pickup
+    # 1) Build one row per group/day with daily operational counts.
+    agg_daily = compute_df.groupby(group_cols, as_index=False, dropna=False).agg(
+        parcels=("ifDelivery", "size"),
+        deliveries=("ifDelivery", "sum"),
+        pickups=("ifDelivery", lambda s: s.eq(0).sum()),
         failed_stops=("ifFailed", "sum"),
         failed_deliveries=("ifFailed_dlvry", "sum"),
     )
 
-    # Metrics that will receive lagged rolling features.
+    # Metrics that receive lagged rolling features.
     metric_cols = agg_daily.columns[len(group_cols) :]
 
-    # 2) Add lagged rolling aggregates per col_names.
+    # 2) Add lagged rolling aggregates per group definition.
     # Compute rolling features by subgroup when grouping columns are provided.
     if col_names:
         rolling_daily = (
             agg_daily.groupby(col_names, dropna=False, group_keys=True)
             .apply(
-                _add_rolling_features,
+                _compute_rolling_feature,
                 time_window=time_window,
                 name_tag=name_tag,
                 include_weekends=include_weekends,
@@ -309,8 +342,8 @@ def _add_rolling_fail_rate(
             .reset_index(drop=True)
         )
     else:
-        # With no grouping columns, compute a single global rolling series.
-        rolling_daily = _add_rolling_features(
+        # Global rolling (no subgroup keys).
+        rolling_daily = _compute_rolling_feature(
             agg_daily,
             time_window=time_window,
             name_tag=name_tag,
@@ -322,12 +355,21 @@ def _add_rolling_fail_rate(
     # Keep naming consistent with the aggregation used above.
     base_suffix = f"_{time_window}d" if time_window is not None else "_xpdng"
     metric_suffix = f"{base_suffix}_{agg_func}_{name_tag}"
-    f_rate_colname = f"fail_rate{base_suffix}_mean_{name_tag}"
-
     num_col = f"failed_deliveries{metric_suffix}"
     den_col = f"deliveries{metric_suffix}"
 
-    # # 3) Compute fail rate safely: NaN when denominator is 0 or missing.
+    # Keep one row per merge key to prevent row multiplication on merge.
+    merge_cols = group_cols + [num_col, den_col]
+    rolling_for_merge = rolling_daily[merge_cols].drop_duplicates(subset=group_cols)
+
+    # If columns already exist on target_df, replace them cleanly.
+    existing = [c for c in [num_col, den_col] if c in target_df.columns]
+    target_base = target_df.drop(columns=existing) if existing else target_df
+
+    merged_df = target_base.merge(rolling_for_merge, on=group_cols, how="left")
+
+    # Compute fail rate safely: NaN when denominator is 0 or missing.
+    # f_rate_colname = f"fail_rate{base_suffix}_mean_{name_tag}"
     # rolling_daily[f_rate_colname] = np.divide(
     #     rolling_daily[num_col],
     #     rolling_daily[den_col],
@@ -335,28 +377,7 @@ def _add_rolling_fail_rate(
     #     where=rolling_daily[den_col].to_numpy() > 0,
     # )
 
-    # # 4) Merge route-day rolling fail rate back to row-level data.
-    # df_out = df.merge(
-    #     rolling_daily[group_cols + [f_rate_colname, den_col]],
-    #     on=group_cols,
-    #     how="left",
-    # )
-
-    # 3) Compute fail rate safely: NaN when denominator is 0 or missing.
-    rolling_daily[f_rate_colname] = np.divide(
-        rolling_daily[num_col],
-        rolling_daily[den_col],
-        out=np.full(len(rolling_daily), np.nan, dtype="float64"),
-        where=rolling_daily[den_col].to_numpy() > 0,
-    )
-
-    # 4) Merge route-day rolling fail rate back to row-level data.
-    df_out = df.merge(
-        rolling_daily[group_cols + [num_col, den_col]],
-        on=group_cols,
-        how="left",
-    )
-    return df_out, rolling_daily, num_col, den_col
+    return merged_df, rolling_daily, num_col, den_col
 
 
 # col_name = 'FSA'
@@ -373,7 +394,7 @@ def _add_rolling_fail_rate(
 # ]
 
 
-def _add_rolling_features(
+def _compute_rolling_feature(
     group_df: pd.DataFrame,
     metric_cols: Sequence[str],
     name_tag: str,
