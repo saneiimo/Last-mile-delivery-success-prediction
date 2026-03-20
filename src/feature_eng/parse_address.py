@@ -43,6 +43,8 @@ def parse_address(
     matched_columns: Sequence[str] = MATCH_RESULT_COLUMNS,
     street_name_columns: Sequence[str] = STREET_NAME_COLUMNS,
     result_columns: Sequence[str] = STREET_NUMBER_RESULT_COLUMNS,
+    drop_bad_addresses: bool = True,
+    drop_weekends: bool = True,
 ) -> pd.DataFrame:
     """
     Run the full address-parsing pipeline on a delivery-attempt DataFrame.
@@ -76,6 +78,10 @@ def parse_address(
             :func:`add_street_number`.  Should match ``matched_columns``.
     result_columns : Sequence[str], default STREET_NUMBER_RESULT_COLUMNS
             Street-number output columns appended by :func:`add_street_number`.
+    drop_bad_addresses: bool, default True
+            Drops entries where street name is null or street number is missing or out of range.
+    drop_weekends: bool, default True
+            Drop rows corresponding to weekends.
 
     Returns
     -------
@@ -92,37 +98,63 @@ def parse_address(
     """
     # Load and preprocess the address-ranges master table once so both pipeline
     # steps share the same in-memory object and avoid duplicate I/O.
+    print(" - Parsing Addresses")
     if address_ranges_df is None:
         address_ranges_df = load_address_ranges(cache=cache_address_ranges)
         address_ranges_df = preprocess_address_ranges(address_ranges_df)
 
     # Step 1: match declared addresses to canonical street names.
-    enriched_df = add_street_name(
+    df = add_street_name(
         delivery_df,
         name_score_threshold=name_score_threshold,
         delivery_columns=delivery_columns,
         matched_columns=matched_columns,
         address_ranges_df=address_ranges_df,
     )
-
+    print("\t\t--> Added street names")
     # Step 2: extract and validate street numbers using the street-name metadata
     # appended in the previous step.
-    enriched_df = add_street_number(
-        enriched_df,
+    df = add_street_number(
+        df,
         delivery_columns=delivery_columns,
         street_name_columns=street_name_columns,
         result_columns=result_columns,
         address_ranges_df=address_ranges_df,
     )
-
-    enriched_df = _compile_full_street_name(enriched_df)
-    enriched_df = enriched_df.rename(columns={"prov_stat_cd": "prov"})
-    return enriched_df
+    print("\t\t--> Added street numbers")
+    df = _compile_full_street_name(df)
+    df = df.rename(columns={"prov_stat_cd": "prov"})
+    if drop_bad_addresses:
+        # Drop bad addresses
+        df = df[df["street_nam"].notna() & df["street_num_status"].eq("OK")]
+    if drop_weekends:
+        # Limit to weekdays
+        df = df[~df["is_weekend"]].copy()
+    return df
 
 
 # ---------------------------------------------------------------------------
 # Shared private helpers
 # ---------------------------------------------------------------------------
+
+
+def _compile_full_street_name(
+    df: pd.DataFrame, colname: str = "full_street_name"
+) -> pd.DataFrame:
+    """Create a full street-name column from name, type, and direction parts."""
+    parts = (
+        (
+            df["street_nam"].fillna("")
+            + " "
+            + df["street_typ"].fillna("")
+            + " "
+            + df["street_dir"].fillna("")
+        )
+        .str.replace(r"\s+", " ", regex=True)
+        .str.strip()
+    )
+    df["full_street_name"] = parts.mask(parts.eq(""), pd.NA)
+    return df
 
 
 def _validate_required_columns(
@@ -151,25 +183,6 @@ def _build_street_lookup(
         .drop_duplicates(keep="first")
         .reset_index(drop=True)
     )
-
-
-def _compile_full_street_name(
-    df: pd.DataFrame, colname: str = "full_street_name"
-) -> pd.DataFrame:
-    """Create a full street-name column from name, type, and direction parts."""
-    parts = (
-        (
-            df["street_nam"].fillna("")
-            + " "
-            + df["street_typ"].fillna("")
-            + " "
-            + df["street_dir"].fillna("")
-        )
-        .str.replace(r"\s+", " ", regex=True)
-        .str.strip()
-    )
-    df["full_street_name"] = parts.mask(parts.eq(""), pd.NA)
-    return df
 
 
 # ---------------------------------------------------------------------------
