@@ -37,9 +37,9 @@ def clean_data(
         Cleaned and filtered DataFrame.
     """
     print(" - Data Preprocessing")
-    df = format_cols(df, prec=prec)
+    df = _format_cols(df, prec=prec)
     df = filter_by_time_window(df, start_time=start_time, end_time=end_time)
-    df = customer_attempts(df, inc_evnt=inc_evnt)
+    df = _customer_attempts(df, inc_evnt=inc_evnt)
     print(f"✓ Data preprocessing finished successfully!\n")
 
     return df
@@ -75,7 +75,7 @@ def filter_by_time_window(
     return out.loc[mask].copy()
 
 
-def format_cols(df: pd.DataFrame, prec: int) -> pd.DataFrame:
+def _format_cols(df: pd.DataFrame, prec: int) -> pd.DataFrame:
     """
     Standardize and clean raw RouteHistory columns.
 
@@ -126,7 +126,6 @@ def format_cols(df: pd.DataFrame, prec: int) -> pd.DataFrame:
     valid_address_2 = df["postal_code"].notna()
     valid_address_3 = df["address_line"].notna() & df["city"].notna()
     df = df[valid_address_1 | valid_address_2 | valid_address_3]
-
     # Round coordinates
     df["gps_latitude"] = df["gps_latitude"].round(prec)
     df["gps_longitude"] = df["gps_longitude"].round(prec)
@@ -145,7 +144,6 @@ def format_cols(df: pd.DataFrame, prec: int) -> pd.DataFrame:
 
     # Remove exact duplicate rows
     df = df.drop_duplicates()
-
     return df
 
 
@@ -159,7 +157,7 @@ def format_cols(df: pd.DataFrame, prec: int) -> pd.DataFrame:
 #     return text
 
 
-def customer_attempts(df: pd.DataFrame, inc_evnt: list[str]) -> pd.DataFrame:
+def _customer_attempts(df: pd.DataFrame, inc_evnt: list[str]) -> pd.DataFrame:
     """
     Keep only rows representing customer-attempt events.
 
