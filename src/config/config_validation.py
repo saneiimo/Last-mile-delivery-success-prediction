@@ -18,7 +18,7 @@ def validate_config():
 
     _validate_drop_policy_keys(
         rolling_features=ROLLING_FEATURES,
-        drop_policy=ALPHA,
+        drop_policy=ROLLING_DROP_POLICY,
     )
 
     print("Config Validation Passed Successfully!")
