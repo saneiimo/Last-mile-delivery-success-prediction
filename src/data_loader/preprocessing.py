@@ -1,4 +1,4 @@
-"""Utilities to clean the delivery attempts data."""
+"""Utilities to clean the delivery attempts data |."""
 
 import pandas as pd
 from datetime import time
@@ -10,10 +10,6 @@ from src.config.config import (
     LATLON_PREC,
     START_TIME,
     END_TIME,
-)
-from src.config.paths import (
-    PROCESSED_NAME,
-    PROCESSED_DIR,
 )
 
 
