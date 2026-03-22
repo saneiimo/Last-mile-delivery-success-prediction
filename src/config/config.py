@@ -45,6 +45,7 @@ ROLLING_FEATURES = {
     "street": ["prov", "municip_nam", "full_street_name"],
     "building": ["prov", "municip_nam", "full_street_name", "street_num_numeric"],
     "route": ["terminal_id", "route_id"],
+    "dow": ["event_day_name"],
     GLOBAL_PRIOR_KEY: [],
 }
 
@@ -60,6 +61,7 @@ ROLLING_DROP_POLICY = {
     "street": True,
     "building": True,
     "route": False,
+    "dow": False,
     GLOBAL_PRIOR_KEY: False,
 }
 ALPHA = {
@@ -69,6 +71,7 @@ ALPHA = {
     "street": 10.0,
     "building": 5.0,
     "route": 25.0,
+    "dow": 50,
 }
 
 
