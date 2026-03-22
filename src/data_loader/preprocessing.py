@@ -52,7 +52,8 @@ def filter_by_time_window(
     datetime_col: str = "event_datetime",
 ) -> pd.DataFrame:
     """
-    Keep rows whose time-of-day in `datetime_col` falls within the given window.
+    Keep rows whose time-of-day in `datetime_col` falls within the given window,
+    i.e, START_TIME ≤ t ≤ END_TIME.
 
     The comparison uses only the clock time and ignores the calendar date.
     If `start_time` or `end_time` is `None`, that side of the interval is left unbounded.
