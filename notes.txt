@@ -10,3 +10,8 @@ Interaction features such as route_id * time_of_day, postal_code * route_id
 Bayesian smoothing: failure_rate = (failures + alpha * global) / (total + alpha)
 
 Prior: A) single global prior, B) Hierarchical prior
+
+
+Modeling:
+
+PR-AUC, two models (screening + precision), contribution of each factor
