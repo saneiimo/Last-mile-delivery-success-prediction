@@ -18,7 +18,7 @@ from src.config.config import (
 # ---------------------------------------------------------------------------
 
 
-def build_rolled_smoothed_fail_rates(
+def add_rolling_fail_rates(
     df: pd.DataFrame,
     *,
     jobs: list[dict[str, object]] | None = None,
@@ -26,9 +26,9 @@ def build_rolled_smoothed_fail_rates(
     include_weekends: bool = False,
 ) -> tuple[pd.DataFrame, list[str], list[str], list[str]]:
     """
-    Build rolling numerator/denominator features, then add smoothed fail rates.
+    Build rolling numerator/denominator features.
 
-    This wrapper supports per-job source policy:
+    This wrapper supports per-job source policy, which is inside the jobs variable:
     - For jobs with `drop_bad_addresses_for_rolling=False`, rolling stats are
       computed on the full dataframe and merged back onto the same dataframe.
     - For jobs with `drop_bad_addresses_for_rolling=True`, rolling stats are
@@ -47,8 +47,7 @@ def build_rolled_smoothed_fail_rates(
        group is contiguous).
     2. For each feature family, run every job in that group on ``df`` via
        ``_add_rolling_fail_rate``.
-    3. After every rolling job has run, call ``add_smoothed_fail_rates`` once with
-       the full ``jobs`` list.
+
 
     Parameters
     ----------
@@ -60,15 +59,15 @@ def build_rolled_smoothed_fail_rates(
         ``itertools.groupby`` groups correctly.
     agg_func
         Passed through to ``_add_rolling_fail_rate`` for each job (string name or
-        callable accepted by pandas ``.agg``).
+        callable accepted by pandas ``.agg``). E.g., passing 'sum' makes it compute
+        total deliveries and failures for each job.
     include_weekends
         Whether weekend rows participate in rolling windows.
 
     Returns
     -------
-    tuple[pd.DataFrame, list[str], list[str], list[str]]
-        Updated ``df`` and the three label lists returned by
-        ``add_smoothed_fail_rates``.
+    pd.DataFrame
+        Updated ``df``.
     """
     print(" - Adding Rolling Features")
     if jobs is None:
@@ -101,24 +100,13 @@ def build_rolled_smoothed_fail_rates(
 
         print(f"\t\t--> Finished adding rolling features for {feature_name}.\n")
 
-    # Add Bayesian-smoothed rates after all numerator/denominator columns exist.
-    df, delivery_labels, failed_labels, rate_labels = _add_smoothed_fail_rates(
-        df=df,
-        jobs=jobs,
-    )
-    print("\tFinished adding smoothed (Bayesian) fail rates.")
-    print("✓ Feature engineering finished successfully.\n")
-    return df, delivery_labels, failed_labels, rate_labels
+    print("✓ Rolling features added successfully.\n")
+    return df
 
 
-# ---------------------------------------------------------------------------
-# Shared private helpers
-# ---------------------------------------------------------------------------
-
-
-def _add_smoothed_fail_rates(
+def smooth_fail_rates(
     df: pd.DataFrame,
-    jobs: Sequence[dict[str, object]],
+    jobs: Sequence[dict[str, object]] | None = None,
     alpha_by_feature: Mapping[str, float] = ALPHA,
     global_key: str = GLOBAL_PRIOR_KEY,
 ) -> tuple[pd.DataFrame, list[str], list[str], list[str]]:
@@ -127,9 +115,18 @@ def _add_smoothed_fail_rates(
     Uses the global rolling fail rate as a prior and returns the updated
     dataframe together with the generated column labels for total deliveries,
     failed deliveries, and fail rates.
+
+    Returns
+    -------
+    tuple[pd.DataFrame, list[str], list[str], list[str]]
+        Updated ``df`` and the three label lists returned by
+        ``add_smoothed_fail_rates``.
     """
 
     out = df.copy()
+
+    if jobs is None:
+        jobs = _create_rolling_jobs()
 
     # Lists to keep track of column labels for tot deliveries, failed deliveries, and failed rates
     tot_del_labels = []
@@ -210,7 +207,13 @@ def _add_smoothed_fail_rates(
         )
         _append_column_labels(labels, [total_col, failed_col, output_col])
 
+    print("\tFinished adding smoothed (Bayesian) fail rates.")
     return out, tot_del_labels, failed_del_labels, fail_rate_labels
+
+
+# ---------------------------------------------------------------------------
+# Shared private helpers
+# ---------------------------------------------------------------------------
 
 
 def _create_rolling_jobs(
