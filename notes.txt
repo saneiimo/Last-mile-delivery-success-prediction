@@ -15,3 +15,7 @@ Prior: A) single global prior, B) Hierarchical prior
 Modeling:
 
 PR-AUC, two models (screening + precision), contribution of each factor
+
+Make the model train on the unique address - time combos?
+
+How to make sure the numbers output as probabilities are really probabilities? (p calibration)
