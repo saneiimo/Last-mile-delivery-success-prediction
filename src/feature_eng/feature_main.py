@@ -2,14 +2,14 @@
 
 import pandas as pd
 import numpy as np
-from .time_features import _add_time_features, _add_holiday_flags
+from .time_features import _add_time_features, add_holiday_flags
 from src.config.config import SUCCESSFUL_REASON_CODE, FAILURE_REASON_CODE
 
 
 def build_features(df: pd.DataFrame) -> pd.DataFrame:
     print(" - Building Basic Features")
     df = _add_time_features(df)
-    df = _add_holiday_flags(df)
+    df = add_holiday_flags(df)
     df = _add_address_features(df)
     df = add_route_sequence_features(df)
     df = _add_label(df)

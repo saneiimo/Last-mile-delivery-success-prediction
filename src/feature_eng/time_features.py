@@ -24,16 +24,19 @@ def _add_time_features(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def _add_holiday_flags(
+def add_holiday_flags(
     df: pd.DataFrame,
     datetime_col: str = "event_datetime",
-    province_col: str = "province",
+    province_col: str = "prov",
     copy_df: bool = True,
 ) -> pd.DataFrame:
     """Add federal and provincial holiday indicator columns for Canada."""
     # Work on a copy by default to avoid mutating caller's dataframe.
     out = df.copy() if copy_df else df
-
+    # If function is run on before parsing the address data using Canada Post address ranges
+    # `prov` is the province name matched based on the Canada post data, which doesn't have
+    # null values, but `province` which is in the original dataframe contains some missings rows
+    province_col = "province" if "prov" not in out.columns else "prov"
     # Normalize datetime and province values.
     event_date = pd.to_datetime(out[datetime_col], errors="coerce").dt.date
     province_code = out[province_col].astype(str).str.strip().str.upper()
