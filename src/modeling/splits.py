@@ -67,7 +67,7 @@ def prepare_split_data(
         "y_val": y_val,
         "X_test": X_test,
         "y_test": y_test,
-        "X_train_f": X_train_f,
+        "X_train_f": X_train_f,  # These (_f) are the imputed and normalized features
         "X_val_f": X_val_f,
         "X_test_f": X_test_f,
         "imputation_values": imputation_values,

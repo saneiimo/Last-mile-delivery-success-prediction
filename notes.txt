@@ -26,3 +26,48 @@ PR-AUC, two models (screening + precision), contribution of each factor
 Make the model train on the unique address - time combos?
 
 How to make sure the numbers output as probabilities are really probabilities? (p calibration)
+
+
+
+Option A — Global top K (most common, usually better)
+Rank all deliveries across the system
+Take top K
+
+
+Same model, different usage
+
+✔️ The model does not change
+✔️ You still predict probabilities
+
+What changes is:
+
+How you turn predictions into decisions
+
+Instead of:
+
+“predict failure if prob > 0.3”
+
+You do:
+
+“take the top K highest-risk deliveries”
+
+👉 Example:
+
+You can intervene on 300 deliveries today
+Pick top 300 highest-risk across all routes
+Why this is strong:
+Focuses effort where risk is highest
+Doesn’t waste effort on low-risk routes
+Option B — Per-route top K
+For each route, take top K (e.g., top 2 per route)
+When this makes sense:
+Operational fairness (every driver gets attention)
+Resource constraints per route
+Business rule: “each route must be checked”
+Downside:
+You may pick low-risk deliveries just to fill K
+Reduces overall efficiency
+Option C — Hybrid (often best in logistics)
+Take:
+top 1 per route (coverage)
+PLUS global top remaining (efficiency)
