@@ -2,6 +2,7 @@ import warnings
 import numpy as np
 import pandas as pd
 from collections.abc import Sequence
+from sklearn.preprocessing import StandardScaler
 
 # from src.config.config import TRAIN_VAL_TEST, DATE_COL
 
@@ -35,7 +36,6 @@ def prepare_split_data(
         X_train=X_train,
         X_val=X_val,
         X_test=X_test,
-        features=features,
         delivery_labels=delivery_labels,
         failed_labels=failed_labels,
         rate_labels=rate_labels,
@@ -49,7 +49,6 @@ def prepare_split_data(
                 X_train_f=X_train_f,
                 X_val_f=X_val_f,
                 X_test_f=X_test_f,
-                features=features,
             )
         )
 
@@ -136,18 +135,24 @@ def _impute_features_from_train(
     X_train: pd.DataFrame,
     X_val: pd.DataFrame,
     X_test: pd.DataFrame,
-    features: list[str],
     delivery_labels: list[str] | None,
     failed_labels: list[str] | None,
     rate_labels: list[str] | None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, float]]:
     """Fit imputation values on train and apply to train/val/test."""
+    _validate_same_columns(
+        X_train,
+        X_val,
+        X_test,
+        context="_impute_features_from_train",
+    )
+
     delivery_labels_set = set(delivery_labels or [])
     failed_labels_set = set(failed_labels or [])
     rate_labels_set = set(rate_labels or [])
 
     imputation_values: dict[str, float] = {}
-    for col in features:
+    for col in X_train.columns:
         in_delivery_or_failed = col in delivery_labels_set or col in failed_labels_set
         in_rate = col in rate_labels_set
 
@@ -227,38 +232,95 @@ def _normalize_features_from_train(
     X_train_f: pd.DataFrame,
     X_val_f: pd.DataFrame,
     X_test_f: pd.DataFrame,
-    features: list[str],
 ) -> tuple[
     pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, dict[str, float]], list[str]
 ]:
-    """Fit z-score normalization on train and apply to train/val/test."""
+    """
+    Fit z-score normalization on train and apply to train/val/test.
+
+    Uses sklearn's StandardScaler while preserving current behavior:
+    - only non-binary numeric columns are normalized
+    - fit is train-only
+    - NaNs are preserved (fit/transform done on non-null rows per column)
+    """
     X_train_n = X_train_f.copy()
     X_val_n = X_val_f.copy()
     X_test_n = X_test_f.copy()
 
+    _validate_same_columns(
+        X_train_n,
+        X_val_n,
+        X_test_n,
+        context="_normalize_features_from_train",
+    )
+
     norm_stats: dict[str, dict[str, float]] = {}
     normalized_cols: list[str] = []
 
-    for col in features:
-        if col not in X_train_n.columns:
-            continue
+    for col in X_train_n.columns:
         if not pd.api.types.is_numeric_dtype(X_train_n[col]):
             continue
 
         train_non_null = X_train_n[col].dropna()
         unique_vals = set(train_non_null.unique().tolist())
+        # Don't normalize binary columns
         if unique_vals and unique_vals.issubset({0, 1}):
             continue
 
-        mean = float(train_non_null.mean())
-        std = float(train_non_null.std(ddof=0))
-        if np.isnan(mean) or np.isnan(std) or std <= 0:
+        if train_non_null.empty:
+            warnings.warn(
+                f"Column '{col}' has no non-null train values; skipping normalization.",
+                stacklevel=2,
+            )
             continue
 
-        X_train_n[col] = (X_train_n[col] - mean) / std
-        X_val_n[col] = (X_val_n[col] - mean) / std
-        X_test_n[col] = (X_test_n[col] - mean) / std
+        scaler = StandardScaler()
+        scaler.fit(train_non_null.to_numpy().reshape(-1, 1))
+        mean = float(scaler.mean_[0])
+        std = float(scaler.scale_[0])
+        if np.isnan(mean) or np.isnan(std) or std <= 0:
+            warnings.warn(
+                (
+                    f"Column '{col}' has invalid normalization stats "
+                    f"(mean={mean}, std={std}); skipping normalization."
+                ),
+                stacklevel=2,
+            )
+            continue
+
+        train_mask = X_train_n[col].notna()
+        val_mask = X_val_n[col].notna()
+        test_mask = X_test_n[col].notna()
+
+        X_train_n.loc[train_mask, col] = scaler.transform(
+            X_train_n.loc[train_mask, col].to_numpy().reshape(-1, 1)
+        ).ravel()
+        X_val_n.loc[val_mask, col] = scaler.transform(
+            X_val_n.loc[val_mask, col].to_numpy().reshape(-1, 1)
+        ).ravel()
+        X_test_n.loc[test_mask, col] = scaler.transform(
+            X_test_n.loc[test_mask, col].to_numpy().reshape(-1, 1)
+        ).ravel()
+
         norm_stats[col] = {"mean": mean, "std": std}
         normalized_cols.append(col)
 
     return X_train_n, X_val_n, X_test_n, norm_stats, normalized_cols
+
+
+def _validate_same_columns(
+    X_train: pd.DataFrame,
+    X_val: pd.DataFrame,
+    X_test: pd.DataFrame,
+    *,
+    context: str,
+) -> None:
+    """Ensure train/val/test share identical columns in identical order."""
+    train_cols = list(X_train.columns)
+    val_cols = list(X_val.columns)
+    test_cols = list(X_test.columns)
+    if train_cols != val_cols or train_cols != test_cols:
+        raise ValueError(
+            f"{context}: X_train, X_val, and X_test must have identical columns in "
+            "the same order."
+        )
