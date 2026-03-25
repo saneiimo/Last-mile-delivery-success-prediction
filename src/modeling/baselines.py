@@ -1,8 +1,6 @@
 """Train, threshold-tune, and evaluate the baseline model family."""
 
 from __future__ import annotations
-
-import warnings
 import numpy as np
 import pandas as pd
 import lightgbm as lgb
@@ -14,7 +12,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier
 
 from src.modeling.metrics import evaluate_binary_classification
-from src.modeling.splits import create_train_test_val
+from src.modeling.splits import prepare_split_data
 from src.modeling.thresholds import tune_threshold_max_precision_failure
 
 ModelSpec = tuple[str, object, bool]
@@ -106,6 +104,7 @@ def run_baseline_models(
     delivery_labels: list[str],
     failed_labels: list[str],
     rate_labels: list[str],
+    normalize_features: bool = False,
     model_specs: list[ModelSpec] | None = None,
     print_progress: bool = True,
 ) -> dict[str, object]:
@@ -119,13 +118,14 @@ def run_baseline_models(
     `df` is the processed dataframe which is split in this function to train/val/test
     """
     label_col = _resolve_label_col(label)
-    split_data = _prepare_split_data(
+    split_data = prepare_split_data(
         df=df,
         features=features,
         label_col=label_col,
         delivery_labels=delivery_labels,
         failed_labels=failed_labels,
         rate_labels=rate_labels,
+        normalize_features=normalize_features,
     )
 
     y_train = split_data["y_train"]
@@ -300,173 +300,6 @@ def _evaluate_model_on_test(
     }
 
 
-def _prepare_split_data(
-    *,
-    df: pd.DataFrame,
-    features: list[str],
-    label_col: str | list[str] | tuple[str, ...],
-    delivery_labels: list[str] | None = None,
-    failed_labels: list[str] | None = None,
-    rate_labels: list[str] | None = None,
-) -> dict[str, object]:
-    """
-    Build chronological train/validation/test splits and feature matrices.
-
-    Imputation is fit on train only, then applied to train/val/test:
-    - For delivery/failed aggregate count columns (in `delivery_labels` or
-      `failed_labels`) that contain "sum", missing values are imputed to 0.0.
-      Rationale: missing usually means no historical attempts/failures exist.
-    - For failure-rate columns (in `rate_labels`) that contain "mean", missing
-      values are imputed with a train-derived prior:
-      `overall_failures / overall_deliveries`, where both totals come from the
-      linked train columns for that rate feature (e.g., if a terminal-level a
-      rolling/expanding failure rate is being imputed a rolling/expanding
-      terminal-level pair of failed deliveries and total deliveries).
-    - Columns listed in these groups that do not follow expected naming
-      conventions raise warnings so imputation can be reviewed.
-
-    Returns a dict with raw split dataframes, X/y per split, train-based
-    imputed matrices (`X_*_f`), and the per-column imputation values used.
-    """
-    # Accept either a string label or a one-item sequence for convenience.
-    label_col = _resolve_label_col(label_col)
-    train_df, valid_df, test_df = create_train_test_val(df)
-
-    X_train = train_df[features]
-    y_train = train_df[label_col].astype(int)
-    X_val = valid_df[features]
-    y_val = valid_df[label_col].astype(int)
-    X_test = test_df[features]
-    y_test = test_df[label_col].astype(int)
-
-    # Convert to sets for O(1) membership checks while scanning feature columns.
-    delivery_labels_set = set(delivery_labels or [])
-    failed_labels_set = set(failed_labels or [])
-    rate_labels_set = set(rate_labels or [])
-
-    imputation_values: dict[str, float] = {}
-    for col in features:
-        in_delivery_or_failed = col in delivery_labels_set or col in failed_labels_set
-        in_rate = col in rate_labels_set
-
-        if in_delivery_or_failed:
-            if "sum" in col:
-                # Count-like history features: no history => zero prior count.
-                imputation_values[col] = 0.0
-            else:
-                warnings.warn(
-                    (
-                        f"Column '{col}' is in delivery_labels/failed_labels but does not "
-                        "contain 'sum'. Check imputation for this feature."
-                    ),
-                    stacklevel=2,
-                )
-        elif in_rate:
-            if "mean" in col:
-                # Impute the missing fail rate with
-                # Example:
-                #   fail_rate_5d_mean_terminal
-                #       -> deliveries_5d_sum_terminal
-                #       -> failed_deliveries_5d_sum_terminal
-                delivery_col = col.replace("fail_rate", "deliveries", 1).replace(
-                    "_mean_", "_sum_"
-                )
-                failed_col = col.replace("fail_rate", "failed_deliveries", 1).replace(
-                    "_mean_", "_sum_"
-                )
-
-                if (
-                    delivery_col not in train_df.columns
-                    or failed_col not in train_df.columns
-                ):
-                    warnings.warn(
-                        (
-                            f"Could not find linked columns for rate '{col}'. "
-                            f"Expected '{failed_col}' and '{delivery_col}'. "
-                            "Falling back to train mean of the rate column."
-                        ),
-                        stacklevel=2,
-                    )
-                    fallback_mean = float(X_train[col].mean())
-                    imputation_values[col] = (
-                        0.0 if np.isnan(fallback_mean) else fallback_mean
-                    )
-                    continue
-
-                total_deliveries = float(train_df[delivery_col].sum(skipna=True))
-                total_failures = float(train_df[failed_col].sum(skipna=True))
-                if total_deliveries <= 0:
-                    warnings.warn(
-                        (
-                            f"Linked deliveries total for rate '{col}' is <= 0 in train. "
-                            "Using 0.0 as prior fail rate fallback."
-                        ),
-                        stacklevel=2,
-                    )
-                    imputation_values[col] = 0.0
-                else:
-                    # Prior fail rate from train only: overall failures / overall deliveries.
-                    imputation_values[col] = total_failures / total_deliveries
-            else:
-                warnings.warn(
-                    (
-                        f"Column '{col}' is in rate_labels but does not contain 'mean'. "
-                        "Check imputation for this feature."
-                    ),
-                    stacklevel=2,
-                )
-
-    # Apply the same train-derived fill values to every split (no leakage from val/test).
-    X_train_f = X_train.copy()
-    X_val_f = X_val.copy()
-    X_test_f = X_test.copy()
-    for col, value in imputation_values.items():
-        X_train_f[col] = X_train_f[col].fillna(value)
-        X_val_f[col] = X_val_f[col].fillna(value)
-        X_test_f[col] = X_test_f[col].fillna(value)
-
-    # Final NA audit for downstream modeling inputs/targets.
-    def _warn_if_missing_in_series(name: str, s: pd.Series) -> None:
-        missing_count = int(np.asarray(s.isna()).sum())
-        if missing_count > 0:
-            warnings.warn(
-                (
-                    f"{name} contains missing values "
-                    f"(column: '{getattr(s, 'name', name)}', n_missing={missing_count})."
-                ),
-                stacklevel=2,
-            )
-
-    def _warn_if_missing_in_frame(name: str, frame: pd.DataFrame) -> None:
-        missing_cols = frame.columns[frame.isna().any()].tolist()
-        if missing_cols:
-            warnings.warn(
-                (f"{name} contains missing values in columns: {missing_cols}"),
-                stacklevel=2,
-            )
-
-    _warn_if_missing_in_series("y_train", y_train)
-    _warn_if_missing_in_series("y_val", y_val)
-    _warn_if_missing_in_series("y_test", y_test)
-    _warn_if_missing_in_frame("X_train_f", X_train_f)
-    _warn_if_missing_in_frame("X_val_f", X_val_f)
-    _warn_if_missing_in_frame("X_test_f", X_test_f)
-
-    return {
-        "train_df": train_df,
-        "valid_df": valid_df,
-        "test_df": test_df,
-        "X_train": X_train,
-        "y_train": y_train,
-        "X_val": X_val,
-        "y_val": y_val,
-        "X_test": X_test,
-        "y_test": y_test,
-        "X_train_f": X_train_f,
-        "X_val_f": X_val_f,
-        "X_test_f": X_test_f,
-        "imputation_values": imputation_values,
-    }
 
 
 def _select_inputs_for_model(

@@ -1,3 +1,5 @@
+import warnings
+import numpy as np
 import pandas as pd
 from collections.abc import Sequence
 
@@ -5,6 +7,95 @@ from collections.abc import Sequence
 
 TRAIN_VAL_TEST = [0.7, 0.15, 0.15]
 DATE_COL = "event_date"
+
+
+def prepare_split_data(
+    *,
+    df: pd.DataFrame,
+    features: list[str],
+    label_col: str,
+    delivery_labels: list[str] | None = None,
+    failed_labels: list[str] | None = None,
+    rate_labels: list[str] | None = None,
+    normalize_features: bool = False,
+) -> dict[str, object]:
+    """
+    Split data chronologically, apply train-fitted imputation and optional normalization.
+    """
+    train_df, valid_df, test_df = create_train_test_val(df)
+
+    X_train = train_df[features]
+    y_train = train_df[label_col].astype(int)
+    X_val = valid_df[features]
+    y_val = valid_df[label_col].astype(int)
+    X_test = test_df[features]
+    y_test = test_df[label_col].astype(int)
+
+    X_train_f, X_val_f, X_test_f, imputation_values = _impute_features_from_train(
+        X_train=X_train,
+        X_val=X_val,
+        X_test=X_test,
+        features=features,
+        delivery_labels=delivery_labels,
+        failed_labels=failed_labels,
+        rate_labels=rate_labels,
+    )
+
+    norm_stats: dict[str, dict[str, float]] = {}
+    normalized_cols: list[str] = []
+    if normalize_features:
+        X_train_f, X_val_f, X_test_f, norm_stats, normalized_cols = (
+            _normalize_features_from_train(
+                X_train_f=X_train_f,
+                X_val_f=X_val_f,
+                X_test_f=X_test_f,
+                features=features,
+            )
+        )
+
+    def _warn_if_missing_in_series(name: str, s: pd.Series) -> None:
+        missing_count = int(np.asarray(s.isna()).sum())
+        if missing_count > 0:
+            warnings.warn(
+                (
+                    f"{name} contains missing values "
+                    f"(column: '{getattr(s, 'name', name)}', n_missing={missing_count})."
+                ),
+                stacklevel=2,
+            )
+
+    def _warn_if_missing_in_frame(name: str, frame: pd.DataFrame) -> None:
+        missing_cols = frame.columns[frame.isna().any()].tolist()
+        if missing_cols:
+            warnings.warn(
+                (f"{name} contains missing values in columns: {missing_cols}"),
+                stacklevel=2,
+            )
+
+    _warn_if_missing_in_series("y_train", y_train)
+    _warn_if_missing_in_series("y_val", y_val)
+    _warn_if_missing_in_series("y_test", y_test)
+    _warn_if_missing_in_frame("X_train_f", X_train_f)
+    _warn_if_missing_in_frame("X_val_f", X_val_f)
+    _warn_if_missing_in_frame("X_test_f", X_test_f)
+
+    return {
+        "train_df": train_df,
+        "valid_df": valid_df,
+        "test_df": test_df,
+        "X_train": X_train,
+        "y_train": y_train,
+        "X_val": X_val,
+        "y_val": y_val,
+        "X_test": X_test,
+        "y_test": y_test,
+        "X_train_f": X_train_f,
+        "X_val_f": X_val_f,
+        "X_test_f": X_test_f,
+        "imputation_values": imputation_values,
+        "normalization_stats": norm_stats,
+        "normalized_columns": normalized_cols,
+    }
 
 
 def create_train_test_val(
@@ -38,3 +129,136 @@ def create_train_test_val(
     test_df = tmp[tmp[date_col].isin(test_dates)].copy()
 
     return train_df, valid_df, test_df
+
+
+def _impute_features_from_train(
+    *,
+    X_train: pd.DataFrame,
+    X_val: pd.DataFrame,
+    X_test: pd.DataFrame,
+    features: list[str],
+    delivery_labels: list[str] | None,
+    failed_labels: list[str] | None,
+    rate_labels: list[str] | None,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, float]]:
+    """Fit imputation values on train and apply to train/val/test."""
+    delivery_labels_set = set(delivery_labels or [])
+    failed_labels_set = set(failed_labels or [])
+    rate_labels_set = set(rate_labels or [])
+
+    imputation_values: dict[str, float] = {}
+    for col in features:
+        in_delivery_or_failed = col in delivery_labels_set or col in failed_labels_set
+        in_rate = col in rate_labels_set
+
+        if in_delivery_or_failed:
+            if "sum" in col:
+                imputation_values[col] = 0.0
+            else:
+                warnings.warn(
+                    (
+                        f"Column '{col}' is in delivery_labels/failed_labels but does not "
+                        "contain 'sum'. Check imputation for this feature."
+                    ),
+                    stacklevel=2,
+                )
+        elif in_rate:
+            if "mean" in col:
+                delivery_col = col.replace("fail_rate", "deliveries", 1).replace(
+                    "_mean_", "_sum_"
+                )
+                failed_col = col.replace("fail_rate", "failed_deliveries", 1).replace(
+                    "_mean_", "_sum_"
+                )
+
+                if (
+                    delivery_col not in X_train.columns
+                    or failed_col not in X_train.columns
+                ):
+                    warnings.warn(
+                        (
+                            f"Could not find linked columns for rate '{col}'. "
+                            f"Expected '{failed_col}' and '{delivery_col}'. "
+                            "Falling back to train mean of the rate column."
+                        ),
+                        stacklevel=2,
+                    )
+                    fallback_mean = float(X_train[col].mean())
+                    imputation_values[col] = (
+                        0.0 if np.isnan(fallback_mean) else fallback_mean
+                    )
+                    continue
+
+                total_deliveries = float(X_train[delivery_col].sum(skipna=True))
+                total_failures = float(X_train[failed_col].sum(skipna=True))
+                if total_deliveries <= 0:
+                    warnings.warn(
+                        (
+                            f"Linked deliveries total for rate '{col}' is <= 0 in train. "
+                            "Using 0.0 as prior fail rate fallback."
+                        ),
+                        stacklevel=2,
+                    )
+                    imputation_values[col] = 0.0
+                else:
+                    imputation_values[col] = total_failures / total_deliveries
+            else:
+                warnings.warn(
+                    (
+                        f"Column '{col}' is in rate_labels but does not contain 'mean'. "
+                        "Check imputation for this feature."
+                    ),
+                    stacklevel=2,
+                )
+
+    X_train_f = X_train.copy()
+    X_val_f = X_val.copy()
+    X_test_f = X_test.copy()
+    for col, value in imputation_values.items():
+        X_train_f[col] = X_train_f[col].fillna(value)
+        X_val_f[col] = X_val_f[col].fillna(value)
+        X_test_f[col] = X_test_f[col].fillna(value)
+
+    return X_train_f, X_val_f, X_test_f, imputation_values
+
+
+def _normalize_features_from_train(
+    *,
+    X_train_f: pd.DataFrame,
+    X_val_f: pd.DataFrame,
+    X_test_f: pd.DataFrame,
+    features: list[str],
+) -> tuple[
+    pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, dict[str, float]], list[str]
+]:
+    """Fit z-score normalization on train and apply to train/val/test."""
+    X_train_n = X_train_f.copy()
+    X_val_n = X_val_f.copy()
+    X_test_n = X_test_f.copy()
+
+    norm_stats: dict[str, dict[str, float]] = {}
+    normalized_cols: list[str] = []
+
+    for col in features:
+        if col not in X_train_n.columns:
+            continue
+        if not pd.api.types.is_numeric_dtype(X_train_n[col]):
+            continue
+
+        train_non_null = X_train_n[col].dropna()
+        unique_vals = set(train_non_null.unique().tolist())
+        if unique_vals and unique_vals.issubset({0, 1}):
+            continue
+
+        mean = float(train_non_null.mean())
+        std = float(train_non_null.std(ddof=0))
+        if np.isnan(mean) or np.isnan(std) or std <= 0:
+            continue
+
+        X_train_n[col] = (X_train_n[col] - mean) / std
+        X_val_n[col] = (X_val_n[col] - mean) / std
+        X_test_n[col] = (X_test_n[col] - mean) / std
+        norm_stats[col] = {"mean": mean, "std": std}
+        normalized_cols.append(col)
+
+    return X_train_n, X_val_n, X_test_n, norm_stats, normalized_cols
