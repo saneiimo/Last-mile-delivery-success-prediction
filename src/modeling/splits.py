@@ -4,10 +4,7 @@ import pandas as pd
 from collections.abc import Sequence
 from sklearn.preprocessing import StandardScaler
 
-# from src.config.config import TRAIN_VAL_TEST, DATE_COL
-
-TRAIN_VAL_TEST = [0.7, 0.15, 0.15]
-DATE_COL = "event_date"
+from src.config.config import TRAIN_VAL_TEST, DATE_COL
 
 
 def prepare_split_data(
@@ -33,6 +30,7 @@ def prepare_split_data(
     y_test = test_df[label_col].astype(int)
 
     X_train_f, X_val_f, X_test_f, imputation_values = _impute_features_from_train(
+        train_df=train_df,
         X_train=X_train,
         X_val=X_val,
         X_test=X_test,
@@ -113,6 +111,7 @@ def create_train_test_val(
 
 def _impute_features_from_train(
     *,
+    train_df: pd.DataFrame,
     X_train: pd.DataFrame,
     X_val: pd.DataFrame,
     X_test: pd.DataFrame,
@@ -158,8 +157,8 @@ def _impute_features_from_train(
                 )
 
                 if (
-                    delivery_col not in X_train.columns
-                    or failed_col not in X_train.columns
+                    delivery_col not in train_df.columns
+                    or failed_col not in train_df.columns
                 ):
                     warnings.warn(
                         (
@@ -175,8 +174,8 @@ def _impute_features_from_train(
                     )
                     continue
 
-                total_deliveries = float(X_train[delivery_col].sum(skipna=True))
-                total_failures = float(X_train[failed_col].sum(skipna=True))
+                total_deliveries = float(train_df[delivery_col].sum(skipna=True))
+                total_failures = float(train_df[failed_col].sum(skipna=True))
                 if total_deliveries <= 0:
                     warnings.warn(
                         (
@@ -272,6 +271,11 @@ def _normalize_features_from_train(
         train_mask = X_train_n[col].notna()
         val_mask = X_val_n[col].notna()
         test_mask = X_test_n[col].notna()
+
+        # Ensure target columns can store float normalized values.
+        X_train_n[col] = X_train_n[col].astype("float64")
+        X_val_n[col] = X_val_n[col].astype("float64")
+        X_test_n[col] = X_test_n[col].astype("float64")
 
         X_train_n.loc[train_mask, col] = scaler.transform(
             X_train_n.loc[train_mask, col].to_numpy().reshape(-1, 1)
