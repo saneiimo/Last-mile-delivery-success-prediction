@@ -52,25 +52,6 @@ def prepare_split_data(
             )
         )
 
-    def _warn_if_missing_in_series(name: str, s: pd.Series) -> None:
-        missing_count = int(np.asarray(s.isna()).sum())
-        if missing_count > 0:
-            warnings.warn(
-                (
-                    f"{name} contains missing values "
-                    f"(column: '{getattr(s, 'name', name)}', n_missing={missing_count})."
-                ),
-                stacklevel=2,
-            )
-
-    def _warn_if_missing_in_frame(name: str, frame: pd.DataFrame) -> None:
-        missing_cols = frame.columns[frame.isna().any()].tolist()
-        if missing_cols:
-            warnings.warn(
-                (f"{name} contains missing values in columns: {missing_cols}"),
-                stacklevel=2,
-            )
-
     _warn_if_missing_in_series("y_train", y_train)
     _warn_if_missing_in_series("y_val", y_val)
     _warn_if_missing_in_series("y_test", y_test)
@@ -306,6 +287,27 @@ def _normalize_features_from_train(
         normalized_cols.append(col)
 
     return X_train_n, X_val_n, X_test_n, norm_stats, normalized_cols
+
+
+def _warn_if_missing_in_series(name: str, s: pd.Series) -> None:
+    missing_count = int(np.asarray(s.isna()).sum())
+    if missing_count > 0:
+        warnings.warn(
+            (
+                f"{name} contains missing values "
+                f"(column: '{getattr(s, 'name', name)}', n_missing={missing_count})."
+            ),
+            stacklevel=2,
+        )
+
+
+def _warn_if_missing_in_frame(name: str, frame: pd.DataFrame) -> None:
+    missing_cols = frame.columns[frame.isna().any()].tolist()
+    if missing_cols:
+        warnings.warn(
+            (f"{name} contains missing values in columns: {missing_cols}"),
+            stacklevel=2,
+        )
 
 
 def _validate_same_columns(

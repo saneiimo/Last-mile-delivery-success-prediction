@@ -25,6 +25,11 @@ import re
 # git commit -m "what changed"
 # git push
 
+
+TRAIN_VAL_TEST = [0.7, 0.15, 0.15]
+DATE_COL = "event_date"
+
+
 SLEEP_SECONDS: float = 1.05  # Respect rate limit (max 1 req/sec recommended)
 EVENT_DATETIME_FORMAT: str = "%Y-%m-%d %H:%M:%S"
 # Inclusive daily time window used to filter delivery attempts by time of day.

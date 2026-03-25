@@ -118,6 +118,7 @@ def run_baseline_models(
     `df` is the processed dataframe which is split in this function to train/val/test
     """
     label_col = _resolve_label_col(label)
+    # Split the data, impute missing values, and normalize
     split_data = prepare_split_data(
         df=df,
         features=features,
@@ -298,8 +299,6 @@ def _evaluate_model_on_test(
         "test_proba": y_test_proba,
         "test_pred": y_test_pred,
     }
-
-
 
 
 def _select_inputs_for_model(
