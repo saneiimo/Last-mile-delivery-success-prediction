@@ -104,7 +104,7 @@ def run_baseline_models(
     delivery_labels: list[str],
     failed_labels: list[str],
     rate_labels: list[str],
-    normalize_features: bool = False,
+    normalize_features: bool = True,
     model_specs: list[ModelSpec] | None = None,
     print_progress: bool = True,
 ) -> dict[str, object]:

@@ -5,6 +5,9 @@ from pyexpat import features
 
 import pandas as pd
 
+ACTUAL_COL = "actual"
+PRED_COL = "pred"
+
 
 def build_prediction_frame(
     *,
@@ -14,6 +17,8 @@ def build_prediction_frame(
     y_proba: pd.Series | list | tuple,
     row_id_cols: list[str],
     feature_columns: list[str],
+    actual_col: str = ACTUAL_COL,
+    pred_col: str = PRED_COL,
 ) -> pd.DataFrame:
     """
     Build a dataframe with ground truth, predictions, probabilities, id columns,
@@ -26,8 +31,8 @@ def build_prediction_frame(
     """
     y_df = pd.DataFrame(
         {
-            "actual": y_true,
-            "pred": y_pred,
+            actual_col: y_true,
+            pred_col: y_pred,
             "prob": y_proba,
         }
     ).reset_index(drop=True)
@@ -39,8 +44,8 @@ def summarize_by_group(
     df_pred: pd.DataFrame,
     *,
     group_cols: tuple[str, ...] = ("terminal_id", "route_id", "event_date"),
-    actual_col: str = "actual",
-    pred_col: str = "pred",
+    actual_col: str = ACTUAL_COL,
+    pred_col: str = PRED_COL,
     datetime_col: str = "event_datetime",
 ) -> pd.DataFrame:
     """
