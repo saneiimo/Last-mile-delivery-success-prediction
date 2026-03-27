@@ -144,36 +144,41 @@ def smooth_fail_rates(
         for label, group in zip(new_labels, label_groups):
             group.append(label)
 
-    # Find the single global job used to define the prior fail rate.
-    global_jobs = [job for job in jobs if job["name_tag"] == global_key]
-    if len(global_jobs) != 1:
-        raise ValueError(
-            f"Expected exactly one `{global_key}` job, found {len(global_jobs)}."
+    # Find the global jobs used to define the prior fail rates
+    # Here we are defining priors for expanding and rolling fail rates
+    # based on the respective global fail rates.
+    # First let's process the global jobs and find the prior failr rates
+    for job in jobs:
+        name_tag = str(job["name_tag"])
+        if name_tag != global_key:
+            continue
+        global_total_col = str(job["tot_deliveries_label"])
+        global_failed_col = str(job["failed_deliveries_label"])
+        global_output_col = str(job["smoothed_fail_rate_label"])
+
+        missing_global_cols = [
+            col
+            for col in [global_failed_col, global_total_col]
+            if col not in out.columns
+        ]
+        if missing_global_cols:
+            raise KeyError(
+                f"Missing global columns in dataframe: {missing_global_cols}"
+            )
+
+        # Compute the global prior fail rate safely.
+        out[global_output_col] = np.divide(
+            out[global_failed_col],
+            out[global_total_col],
+            out=np.full(len(out), np.nan, dtype="float64"),
+            where=out[global_total_col].to_numpy() > 0,
         )
 
-    global_job = global_jobs[0]
-    global_total_col = str(global_job["tot_deliveries_label"])
-    global_failed_col = str(global_job["failed_deliveries_label"])
-    global_output_col = str(global_job["smoothed_fail_rate_label"])
+        _append_column_labels(
+            labels, [global_total_col, global_failed_col, global_output_col]
+        )
 
-    missing_global_cols = [
-        col for col in [global_failed_col, global_total_col] if col not in out.columns
-    ]
-    if missing_global_cols:
-        raise KeyError(f"Missing global columns in dataframe: {missing_global_cols}")
-
-    # Compute the global prior fail rate safely.
-    out[global_output_col] = np.divide(
-        out[global_failed_col],
-        out[global_total_col],
-        out=np.full(len(out), np.nan, dtype="float64"),
-        where=out[global_total_col].to_numpy() > 0,
-    )
-
-    _append_column_labels(
-        labels, [global_total_col, global_failed_col, global_output_col]
-    )
-    # Add one smoothed fail-rate column per non-global job.
+    # Now, let's add one smoothed fail-rate column per non-global job.
     for job in jobs:
         name_tag = str(job["name_tag"])
         if name_tag == global_key:
@@ -183,7 +188,10 @@ def smooth_fail_rates(
         failed_col = str(job["failed_deliveries_label"])
         output_col = str(job["smoothed_fail_rate_label"])
         alpha = float(alpha_by_feature[name_tag])
-
+        # output_col would be something like: 'fail_rate_5d_mean_{name_tag}'
+        # by replacing 'name_tag' with 'global_key' we are getting the
+        # column name of the respective prior
+        global_output_col = output_col.replace(name_tag, global_key)
         missing_cols = [
             col for col in [failed_col, total_col] if col not in out.columns
         ]
@@ -219,7 +227,6 @@ def smooth_fail_rates(
 def _create_rolling_jobs(
     rolling_features: dict[str, list[str]] = ROLLING_FEATURES,
     time_windows: list[int | None] = TIME_WINDOWS,
-    global_key: str = GLOBAL_PRIOR_KEY,
     agg_func: str = "sum",
     drop_policy: Mapping[str, bool] = ROLLING_DROP_POLICY,
 ) -> list[dict[str, object]]:
@@ -234,9 +241,8 @@ def _create_rolling_jobs(
     output: list[dict[str, object]] = []
 
     for name, cols in rolling_features.items():
-        windows = [None] if name == global_key else time_windows
         drop_bad = bool(drop_policy.get(name, False))
-        for window in windows:
+        for window in time_windows:
             base_suffix = f"_{window}d" if window is not None else "_xpdng"
             metric_suffix = f"{base_suffix}_{agg_func}_{name}"
             output.append(
@@ -258,7 +264,7 @@ def _add_rolling_feature(
     compute_df: pd.DataFrame,
     *,
     target_df: pd.DataFrame | None = None,
-    col_names: list[str],
+    col_names: list[str] | None = None,
     name_tag: str,
     time_window: int | None = 7,
     agg_func: str | Callable = "mean",
