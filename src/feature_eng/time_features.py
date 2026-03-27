@@ -5,7 +5,7 @@ import holidays
 import numpy as np
 
 
-def _add_time_features(df: pd.DataFrame) -> pd.DataFrame:
+def add_time_features(df: pd.DataFrame) -> pd.DataFrame:
     # Day name; Mon, Tue, ...
     df["event_day_name"] = df["event_datetime"].dt.day_name()
     # Date; 2025-08-16, ...
@@ -21,6 +21,9 @@ def _add_time_features(df: pd.DataFrame) -> pd.DataFrame:
     angle = 2 * np.pi * df["event_minute"] / 1440.0
     df["event_minute_sin"] = np.sin(angle)
     df["event_minute_cos"] = np.cos(angle)
+    # One-hot encoding for day of week
+    dow_dummies = pd.get_dummies(df["event_day_name"], prefix="is", drop_first=True)
+    df = pd.concat([df, dow_dummies], axis=1)
     return df
 
 
