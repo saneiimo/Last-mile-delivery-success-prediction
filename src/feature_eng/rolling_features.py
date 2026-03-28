@@ -1,4 +1,5 @@
 from __future__ import annotations
+import warnings
 from itertools import groupby
 from collections.abc import Callable, Mapping, MutableSequence, Sequence
 
@@ -101,7 +102,8 @@ def add_rolling_fail_rates(
         print(f"\t\t--> Finished adding rolling features for {feature_name}.\n")
 
     print("✓ Rolling features added successfully.\n")
-    return df
+    # Consolidate fragmented blocks accumulated across all merge iterations.
+    return df.copy()
 
 
 def smooth_fail_rates(
@@ -134,10 +136,9 @@ def smooth_fail_rates(
     fail_rate_labels = []
     labels = [tot_del_labels, failed_del_labels, fail_rate_labels]
 
-    # Find the global jobs used to define the prior fail rates
-    # Here we are defining priors for expanding and rolling fail rates
-    # based on the respective global fail rates.
-    # First let's process the global jobs and find the prior failr rates
+    # Pass 1 — global prior fail rates.
+    # Accumulate all global columns first, then concat once to avoid fragmentation.
+    global_new_cols: dict[str, pd.Series] = {}
     for job in jobs:
         name_tag = str(job["name_tag"])
         if name_tag != global_key:
@@ -156,19 +157,25 @@ def smooth_fail_rates(
                 f"Missing global columns in dataframe: {missing_global_cols}"
             )
 
-        # Compute the global prior fail rate safely.
-        out[global_output_col] = np.divide(
-            out[global_failed_col],
-            out[global_total_col],
-            out=np.full(len(out), np.nan, dtype="float64"),
-            where=out[global_total_col].to_numpy() > 0,
+        global_new_cols[global_output_col] = pd.Series(
+            np.divide(
+                out[global_failed_col],
+                out[global_total_col],
+                out=np.full(len(out), np.nan, dtype="float64"),
+                where=out[global_total_col].to_numpy() > 0,
+            ),
+            index=out.index,
         )
-
         _append_column_labels(
             labels, [global_total_col, global_failed_col, global_output_col]
         )
 
-    # Now, let's add one smoothed fail-rate column per non-global job.
+    if global_new_cols:
+        out = pd.concat([out, pd.DataFrame(global_new_cols, index=out.index)], axis=1)
+
+    # Pass 2 — per-feature smoothed fail rates using the global prior computed above.
+    # Accumulate all columns and concat once to avoid fragmentation.
+    new_cols: dict[str, pd.Series] = {}
     for job in jobs:
         name_tag = str(job["name_tag"])
         if name_tag == global_key:
@@ -178,9 +185,8 @@ def smooth_fail_rates(
         failed_col = str(job["failed_deliveries_label"])
         output_col = str(job["smoothed_fail_rate_label"])
         alpha = float(alpha_by_feature[name_tag])
-        # output_col would be something like: 'fail_rate_5d_mean_{name_tag}'
-        # by replacing 'name_tag' with 'global_key' we are getting the
-        # column name of the respective prior
+        # output_col is like 'fail_rate_5d_mean_{name_tag}'; swap name_tag for
+        # global_key to get the corresponding prior column written in Pass 1.
         global_output_col = output_col.replace(name_tag, global_key)
         missing_cols = [
             col for col in [failed_col, total_col] if col not in out.columns
@@ -191,22 +197,107 @@ def smooth_fail_rates(
         numerator = out[failed_col] + alpha * out[global_output_col]
         denominator = out[total_col] + alpha
 
-        out[output_col] = np.divide(
-            numerator,
-            denominator,
-            out=np.full(len(out), np.nan, dtype="float64"),
-            where=denominator.to_numpy() > 0,
+        smoothed = pd.Series(
+            np.divide(
+                numerator,
+                denominator,
+                out=np.full(len(out), np.nan, dtype="float64"),
+                where=denominator.to_numpy() > 0,
+            ),
+            index=out.index,
         )
-
         # If the feature has no prior history, fall back to the global fail rate.
-        out[output_col] = out[output_col].where(
+        new_cols[output_col] = smoothed.where(
             out[total_col].notna(),
             out[global_output_col],
         )
         _append_column_labels(labels, [total_col, failed_col, output_col])
 
+    if new_cols:
+        out = pd.concat([out, pd.DataFrame(new_cols, index=out.index)], axis=1)
+
     print("\tFinished adding smoothed (Bayesian) fail rates.")
     return out, tot_del_labels, failed_del_labels, fail_rate_labels
+
+
+def add_logit_and_se(
+    df: pd.DataFrame,
+    *,
+    rate_labels: list[str],
+    delivery_labels: list[str],
+    alpha_by_feature: Mapping[str, float] = ALPHA,
+    global_key: str = GLOBAL_PRIOR_KEY,
+    eps: float = 1e-15,
+) -> tuple[pd.DataFrame, list[str], list[str], list[str]]:
+    """
+    Derive logit fail rate, standard-error, and log count columns from smoothed rate/delivery features.
+
+    Intended to be called right after ``smooth_fail_rates``.
+
+    For each **rate** column *p* (in ``rate_labels``):
+        logit(p) = log(p / (1 - p))
+        Stored as ``{col}_logit``.  *p* is clipped to (eps, 1-eps) to avoid ±inf.
+
+    For each **delivery-count** column *n* (in ``delivery_labels``):
+        SE = sqrt(p · (1 - p) / (n + alpha))
+        Stored as ``{col}_SE``, where *p* is read from the matching rate column
+        (``deliveries…`` → ``fail_rate…``) and alpha is looked up in ``alpha_by_feature``
+        by the column's feature-family suffix (e.g. ``FSA``, ``terminal``).
+        Columns whose suffix has no alpha entry are skipped with a warning.
+        log_count = log(n + 1)
+
+    Returns
+    -------
+    tuple[pd.DataFrame, list[str], list[str], list[str]]
+        Updated ``df``, list of logit column names, list of SE column names, list of log_count column names.
+    """
+    alpha_keys = set(alpha_by_feature.keys())
+    alpha_keys.add(global_key)
+
+    new_cols: dict[str, pd.Series] = {}
+
+    logit_cols: list[str] = []
+    for col in rate_labels:
+        if col not in df.columns:
+            continue
+        logit_col = f"{col}_logit"
+        p = df[col].clip(lower=eps, upper=1 - eps)
+        new_cols[logit_col] = np.log(p / (1 - p))
+        logit_cols.append(logit_col)
+
+    se_cols: list[str] = []
+    log_count_cols: list[str] = []
+    for col in delivery_labels:
+        if col not in df.columns:
+            continue
+        name_tag = _extract_name_tag(col, alpha_keys)
+        if name_tag is None and name_tag != global_key:
+            warnings.warn(
+                f"Cannot determine alpha for delivery column '{col}'; skipping SE.",
+                stacklevel=2,
+            )
+            continue
+        rate_col = _delivery_col_to_rate_col(col, name_tag)
+        if rate_col not in df.columns:
+            warnings.warn(
+                f"Cannot find matching rate column '{rate_col}' for '{col}'; skipping SE.",
+                stacklevel=2,
+            )
+            continue
+        alpha = 0 if name_tag == global_key else float(alpha_by_feature[name_tag])
+        p = df[rate_col]
+        n = df[col]
+        se_col = f"{col}_SE"
+        log_count_col = f"{col}_logcount"
+        new_cols[se_col] = np.sqrt(p * (1 - p) / (n + alpha))
+        new_cols[log_count_col] = np.log(n + 1)
+        se_cols.append(se_col)
+        log_count_cols.append(log_count_col)
+
+    if new_cols:
+        df = pd.concat([df, pd.DataFrame(new_cols, index=df.index)], axis=1)
+
+    return df, logit_cols, se_cols, log_count_cols
 
 
 # ---------------------------------------------------------------------------
@@ -480,6 +571,24 @@ def _create_rolling_jobs(
             )
 
     return sorted(output, key=lambda j: j["name_tag"])
+
+
+def _extract_name_tag(col: str, known_keys: set[str]) -> str | None:
+    """Return the ALPHA feature-family key that *col* ends with, or None."""
+    for key in sorted(known_keys, key=len, reverse=True):
+        if col.endswith(f"_{key}"):
+            return key
+    return None
+
+
+def _delivery_col_to_rate_col(delivery_col: str, name_tag: str) -> str:
+    """Map a delivery-count column name to its matching smoothed fail-rate column.
+
+    ``deliveries_10d_sum_FSA`` → ``fail_rate_10d_mean_FSA``
+    """
+    base = delivery_col.removesuffix(f"_{name_tag}")
+    base = base.replace("deliveries", "fail_rate", 1).replace("_sum", "_mean", 1)
+    return f"{base}_{name_tag}"
 
 
 def _append_column_labels(
