@@ -3,13 +3,17 @@ import numpy as np
 import pandas as pd
 from collections.abc import Sequence
 from sklearn.preprocessing import StandardScaler
-
+from src.feature_eng.rolling_features import (
+    _extract_name_tag,
+    _delivery_col_to_rate_col,
+)
 from src.config.config import (
     TRAIN_VAL_TEST,
     DATE_COL,
     GLOBAL_PRIOR_KEY,
     DELIVERY_FLAG_COL,
     FAILED_FLAG_COL,
+    ALPHA,
 )
 
 
@@ -27,22 +31,31 @@ def prepare_split_data(
     normalize_features: bool = False,
 ) -> dict[str, object]:
     """
-    Chronologically split *df*, impute features using train-fitted rules, and
-    optionally z-score normalize.
+    Convenience one-shot wrapper: split, impute, then build feature/label matrices.
 
-    Returns a dict with keys:
+    Calls ``prepare_split_frames`` (expensive: split + impute + recompute) followed
+    by ``build_X_y`` (cheap: slice + normalize) and merges both results.
 
-    - ``train_df`` / ``valid_df`` / ``test_df``: full split DataFrames (unmodified).
+    When experimenting with different feature subsets on the same dataset, prefer
+    calling ``prepare_split_frames`` once and ``build_X_y`` repeatedly to avoid
+    redundant splitting and imputation.
+
+    Returns a merged dict with all keys from both functions:
+
+    From ``prepare_split_frames``:
+    - ``train_df`` / ``valid_df`` / ``test_df``: raw chronological splits.
+    - ``train_df_f`` / ``valid_df_f`` / ``test_df_f``: imputed copies of each split.
+    - ``imputation_values``: ``dict[str, float]`` of per-column imputation scalars.
+
+    From ``build_X_y``:
     - ``X_train`` / ``X_val`` / ``X_test``: raw feature subsets (before imputation).
     - ``y_train`` / ``y_val`` / ``y_test``: integer label Series.
     - ``X_train_f`` / ``X_val_f`` / ``X_test_f``: imputed (and optionally normalized)
       feature subsets — the ``_f`` suffix stands for "filled".
-    - ``imputation_values``: ``dict[str, float]`` of per-column imputation scalars
-      (for rate columns imputed row-wise, stores the global-fail-rate fallback).
     - ``normalization_stats``: ``dict[str, dict[str, float]]`` with ``mean``/``std``.
     - ``normalized_columns``: list of column names that were normalized.
     """
-    splits = _split_and_impute(
+    split_frames = prepare_split_frames(
         df=df,
         delivery_labels=delivery_labels,
         failed_labels=failed_labels,
@@ -52,48 +65,43 @@ def prepare_split_data(
         date_col=date_col,
     )
 
-    xy = _build_X_y(
-        train_df=splits["train_df"],
-        valid_df=splits["valid_df"],
-        test_df=splits["test_df"],
-        train_df_f=splits["train_df_f"],
-        valid_df_f=splits["valid_df_f"],
-        test_df_f=splits["test_df_f"],
+    xy = build_X_y(
+        split_frames,
         features=features,
         label_col=label_col,
         normalize_features=normalize_features,
     )
 
-    return {
-        "train_df": splits["train_df"],
-        "valid_df": splits["valid_df"],
-        "test_df": splits["test_df"],
-        "X_train": xy["X_train"],
-        "y_train": xy["y_train"],
-        "X_val": xy["X_val"],
-        "y_val": xy["y_val"],
-        "X_test": xy["X_test"],
-        "y_test": xy["y_test"],
-        "X_train_f": xy["X_train_f"],
-        "X_val_f": xy["X_val_f"],
-        "X_test_f": xy["X_test_f"],
-        "imputation_values": splits["imputation_values"],
-        "normalization_stats": xy["normalization_stats"],
-        "normalized_columns": xy["normalized_columns"],
-    }
+    return {**split_frames, **xy}
 
 
-def _split_and_impute(
+def prepare_split_frames(
     *,
     df: pd.DataFrame,
     delivery_labels: list[str],
     failed_labels: list[str],
     rate_labels: list[str],
-    global_key: str,
-    train_val_test_split: Sequence[float],
-    date_col: str,
+    global_key: str = GLOBAL_PRIOR_KEY,
+    train_val_test_split: Sequence[float] = TRAIN_VAL_TEST,
+    date_col: str = DATE_COL,
 ) -> dict[str, object]:
-    """Chronologically split *df* and apply train-fitted imputation to each split."""
+    """
+    Chronologically split *df*, apply train-fitted imputation, and patch derived
+    features (logit, SE, log-count) on imputed rows.
+
+    This is the **expensive** step in the pipeline (DataFrame copies, row-wise
+    fill, derived-feature recomputation).  Call it **once** per dataset and pass
+    the returned dict to ``build_X_y`` for each feature-set experiment.
+
+    Returns a dict with keys:
+
+    - ``train_df`` / ``valid_df`` / ``test_df``: raw chronological splits.
+    - ``train_df_f`` / ``valid_df_f`` / ``test_df_f``: imputed copies of each split,
+      with ``_logit``, ``_SE``, and ``_logcount`` columns patched where the source
+      was previously NaN.
+    - ``imputation_values``: ``dict[str, float]`` of per-column imputation scalars
+      (for rate columns imputed row-wise, stores the global-fail-rate fallback).
+    """
     train_df, valid_df, test_df = create_train_test_val(
         df, train_val_test_split, date_col
     )
@@ -108,6 +116,13 @@ def _split_and_impute(
         global_key=global_key,
     )
 
+    for frame in (train_df_f, valid_df_f, test_df_f):
+        _recompute_derived_after_imputation(
+            frame,
+            rate_labels=rate_labels,
+            delivery_labels=delivery_labels,
+        )
+
     return {
         "train_df": train_df,
         "valid_df": valid_df,
@@ -119,23 +134,50 @@ def _split_and_impute(
     }
 
 
-def _build_X_y(
+def build_X_y(
+    split_frames: dict[str, object],
     *,
-    train_df: pd.DataFrame,
-    valid_df: pd.DataFrame,
-    test_df: pd.DataFrame,
-    train_df_f: pd.DataFrame,
-    valid_df_f: pd.DataFrame,
-    test_df_f: pd.DataFrame,
     features: list[str],
     label_col: str,
-    normalize_features: bool,
+    normalize_features: bool = False,
 ) -> dict[str, object]:
     """
-    Extract feature / label subsets from split DataFrames and optionally normalize.
+    Slice feature / label subsets from pre-computed split frames and optionally normalize.
 
-    ``_f`` variants are from the imputed copies; raw variants are from the originals.
+    Takes the dict produced by ``prepare_split_frames`` and extracts the requested
+    ``features`` and ``label_col``.  This is the **cheap** step — can be called
+    repeatedly with different ``features`` lists on the same ``split_frames`` without
+    repeating the expensive split-and-impute work.
+
+    Parameters
+    ----------
+    split_frames
+        Dict returned by ``prepare_split_frames``.
+    features
+        Column names to use as model features.
+    label_col
+        Column name of the binary target variable.
+    normalize_features
+        If True, apply train-fitted z-score normalization to the ``X_*_f`` matrices.
+
+    Returns
+    -------
+    dict with keys:
+
+    - ``X_train`` / ``X_val`` / ``X_test``: raw feature subsets (before imputation).
+    - ``y_train`` / ``y_val`` / ``y_test``: integer label Series.
+    - ``X_train_f`` / ``X_val_f`` / ``X_test_f``: imputed (and optionally normalized)
+      feature subsets — the ``_f`` suffix stands for "filled".
+    - ``normalization_stats``: ``dict[str, dict[str, float]]`` with ``mean``/``std``.
+    - ``normalized_columns``: list of column names that were normalized.
     """
+    train_df = split_frames["train_df"]
+    valid_df = split_frames["valid_df"]
+    test_df = split_frames["test_df"]
+    train_df_f = split_frames["train_df_f"]
+    valid_df_f = split_frames["valid_df_f"]
+    test_df_f = split_frames["test_df_f"]
+
     X_train = train_df[features]
     X_train_f = train_df_f[features]
     y_train = train_df[label_col].astype(int)
@@ -337,6 +379,77 @@ def _impute_features_from_train(
         imputation_values[col] = float(global_fail_rate)
 
     return train_df_f, valid_df_f, test_df_f, imputation_values
+
+
+def _recompute_derived_after_imputation(
+    df: pd.DataFrame,
+    *,
+    rate_labels: list[str],
+    delivery_labels: list[str],
+    alpha_by_feature: dict[str, float] = ALPHA,
+    global_key: str = GLOBAL_PRIOR_KEY,
+    eps: float = 1e-15,
+) -> None:
+    """
+    Patch ``_logit``, ``_SE``, and ``_logcount`` columns on rows that were NaN
+    before imputation.
+
+    ``add_logit_and_se`` (in ``rolling_features.py``) creates these derived
+    columns from the raw rate/delivery data.  Where the source columns were NaN,
+    the derived columns are also NaN.  After ``_impute_features_from_train``
+    fills those source NaNs, this function recomputes derived values **only on
+    the newly-filled rows**, leaving already-valid rows untouched.
+
+    Operates **in-place** on *df*; returns nothing.
+
+    Recomputation rules (matching ``add_logit_and_se``):
+        - ``{rate_col}_logit``       = log(p / (1 − p)),  p clipped to (eps, 1−eps)
+        - ``{delivery_col}_SE``      = sqrt(p·(1−p) / (n + α))
+        - ``{delivery_col}_logcount`` = log(n + 1)
+    """
+
+    alpha_keys = set(alpha_by_feature.keys())
+    alpha_keys.add(global_key)
+
+    for col in rate_labels:
+        logit_col = f"{col}_logit"
+        if logit_col not in df.columns:
+            continue
+        mask = df[logit_col].isna() & df[col].notna()
+        if not mask.any():
+            continue
+        p = df.loc[mask, col].clip(lower=eps, upper=1 - eps)
+        df.loc[mask, logit_col] = np.log(p / (1 - p))
+
+    for col in delivery_labels:
+        se_col = f"{col}_SE"
+        logcount_col = f"{col}_logcount"
+
+        if se_col in df.columns:
+            name_tag = _extract_name_tag(col, alpha_keys)
+            if name_tag is None and name_tag != global_key:
+                continue
+            rate_col = _delivery_col_to_rate_col(col, name_tag)
+            if rate_col not in df.columns:
+                continue
+
+            alpha = 0 if name_tag == global_key else float(alpha_by_feature[name_tag])
+            n = df[col]
+            p = df[rate_col]
+
+            se_mask = df[se_col].isna() & p.notna() & n.notna()
+            if se_mask.any():
+                p_fill = p[se_mask]
+                n_fill = n[se_mask]
+                df.loc[se_mask, se_col] = np.sqrt(
+                    p_fill * (1 - p_fill) / (n_fill + alpha)
+                )
+
+        if logcount_col in df.columns:
+            n = df[col]
+            lc_mask = df[logcount_col].isna() & n.notna()
+            if lc_mask.any():
+                df.loc[lc_mask, logcount_col] = np.log(n[lc_mask] + 1)
 
 
 def _normalize_features_from_train(
