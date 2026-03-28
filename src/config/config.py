@@ -28,6 +28,8 @@ import re
 
 TRAIN_VAL_TEST = [0.7, 0.15, 0.15]
 DATE_COL = "event_date"
+DELIVERY_FLAG_COL = "ifDelivery"
+FAILED_FLAG_COL = "ifFailed_dlvry"
 
 
 SLEEP_SECONDS: float = 1.05  # Respect rate limit (max 1 req/sec recommended)
@@ -80,7 +82,7 @@ ALPHA = {
 }
 
 
-TIME_WINDOWS = [None, 1, 5, 10]
+TIME_WINDOWS = [None, 1, 3, 7, 10]
 
 
 # If your province column sometimes has full names, map them to 2-letter codes.
