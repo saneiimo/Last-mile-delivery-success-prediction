@@ -3,8 +3,8 @@ import numpy as np
 import pandas as pd
 from collections.abc import Sequence
 from sklearn.preprocessing import StandardScaler
-
-from src.config.config import TRAIN_VAL_TEST, DATE_COL
+import re
+from src.config.config import TRAIN_VAL_TEST, DATE_COL, GLOBAL_PRIOR_KEY
 
 
 def prepare_split_data(
@@ -16,6 +16,7 @@ def prepare_split_data(
     failed_labels: list[str] | None = None,
     rate_labels: list[str] | None = None,
     normalize_features: bool = False,
+    global_key: str = GLOBAL_PRIOR_KEY,
 ) -> dict[str, object]:
     """
     Split data chronologically, apply train-fitted imputation and optional normalization.
@@ -31,12 +32,15 @@ def prepare_split_data(
 
     X_train_f, X_val_f, X_test_f, imputation_values = _impute_features_from_train(
         train_df=train_df,
+        valid_df=valid_df
+        test_df=test_df,
         X_train=X_train,
         X_val=X_val,
         X_test=X_test,
         delivery_labels=delivery_labels,
         failed_labels=failed_labels,
         rate_labels=rate_labels,
+        global_key=global_key,
     )
 
     norm_stats: dict[str, dict[str, float]] = {}
@@ -112,14 +116,36 @@ def create_train_test_val(
 def _impute_features_from_train(
     *,
     train_df: pd.DataFrame,
+    valid_df: pd.DataFrame,
+    test_df: pd.DataFrame,
     X_train: pd.DataFrame,
     X_val: pd.DataFrame,
     X_test: pd.DataFrame,
+    global_key: str,
     delivery_labels: list[str] | None,
     failed_labels: list[str] | None,
     rate_labels: list[str] | None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, float]]:
-    """Fit imputation values on train and apply to train/val/test."""
+    """
+    Fit imputation using training-split statistics and apply it to train/val/test feature frames.
+
+    **Delivery / failed count features** (in ``delivery_labels`` or ``failed_labels``):
+    Names containing ``sum`` are filled with 0. Others only raise a warning.
+
+    **Rolling fail-rate features** (in ``rate_labels``):
+    Names containing ``mean`` use row-wise imputation: swap the suffix after the last ``_``
+    for ``global_key`` to get the prior column (e.g. ``fail_rate_10d_mean_FSA`` →
+    ``fail_rate_10d_mean_global``). Each missing rate is filled from that prior on the same
+    row in the corresponding full dataframe (``train_df`` / ``valid_df`` / ``test_df``).
+    Where the prior is still NaN, the training-set global fail rate
+    ``P(fail | delivery)`` is used.
+
+    If the prior column is missing entirely, falls back to the training mean of the rate
+    column (scalar ``fillna``). Rate columns without ``mean`` in the name only warn.
+
+    For mean-rate columns imputed via a prior, ``imputation_values[col]`` stores the scalar
+    global fail rate used when the row-wise prior is NaN (for logging, not the full rule).
+    """
     _validate_same_columns(
         X_train,
         X_val,
@@ -130,8 +156,22 @@ def _impute_features_from_train(
     delivery_labels_set = set(delivery_labels or [])
     failed_labels_set = set(failed_labels or [])
     rate_labels_set = set(rate_labels or [])
+    n_delivered = int(train_df["ifDelivery"].eq(1).sum())
+    global_fail_rate = (
+        float(train_df["ifFailed_dlvry"].eq(1).sum() / n_delivered)
+        if n_delivered
+        else float("nan")
+    )
+
+    if np.isnan(global_fail_rate):
+        raise ValueError(
+            "global_fail_rate is NaN: training split has no deliveries, Check the training split."
+        )
 
     imputation_values: dict[str, float] = {}
+    # (feature_name, matching *_mean_{global_key} column on train/valid/test)
+    mean_rate_rowwise: list[tuple[str, str]] = []
+
     for col in X_train.columns:
         in_delivery_or_failed = col in delivery_labels_set or col in failed_labels_set
         in_rate = col in rate_labels_set
@@ -148,46 +188,7 @@ def _impute_features_from_train(
                     stacklevel=2,
                 )
         elif in_rate:
-            if "mean" in col:
-                delivery_col = col.replace("fail_rate", "deliveries", 1).replace(
-                    "_mean_", "_sum_"
-                )
-                failed_col = col.replace("fail_rate", "failed_deliveries", 1).replace(
-                    "_mean_", "_sum_"
-                )
-
-                if (
-                    delivery_col not in train_df.columns
-                    or failed_col not in train_df.columns
-                ):
-                    warnings.warn(
-                        (
-                            f"Could not find linked columns for rate '{col}'. "
-                            f"Expected '{failed_col}' and '{delivery_col}'. "
-                            "Falling back to train mean of the rate column."
-                        ),
-                        stacklevel=2,
-                    )
-                    fallback_mean = float(X_train[col].mean())
-                    imputation_values[col] = (
-                        0.0 if np.isnan(fallback_mean) else fallback_mean
-                    )
-                    continue
-
-                total_deliveries = float(train_df[delivery_col].sum(skipna=True))
-                total_failures = float(train_df[failed_col].sum(skipna=True))
-                if total_deliveries <= 0:
-                    warnings.warn(
-                        (
-                            f"Linked deliveries total for rate '{col}' is <= 0 in train. "
-                            "Using 0.0 as prior fail rate fallback."
-                        ),
-                        stacklevel=2,
-                    )
-                    imputation_values[col] = 0.0
-                else:
-                    imputation_values[col] = total_failures / total_deliveries
-            else:
+            if "mean" not in col:
                 warnings.warn(
                     (
                         f"Column '{col}' is in rate_labels but does not contain 'mean'. "
@@ -195,14 +196,47 @@ def _impute_features_from_train(
                     ),
                     stacklevel=2,
                 )
+                continue
+            # (e.g. ``fail_rate_10d_mean_FSA`` → ``fail_rate_10d_mean_global``)
+            prior_col = col.replace(col.rsplit("_", 1)[-1], global_key, 1)
+
+            if prior_col not in train_df.columns:
+                warnings.warn(
+                    (
+                        f"Could not find linked column for rate '{col}'. "
+                        f"Expected '{prior_col}'. "
+                        "Falling back to train mean of the rate column."
+                    ),
+                    stacklevel=2,
+                )
+                fallback_mean = float(X_train[col].mean())
+                imputation_values[col] = (
+                    0.0 if np.isnan(fallback_mean) else fallback_mean
+                )
+                continue
+
+            mean_rate_rowwise.append((col, prior_col))
 
     X_train_f = X_train.copy()
     X_val_f = X_val.copy()
     X_test_f = X_test.copy()
+
     for col, value in imputation_values.items():
         X_train_f[col] = X_train_f[col].fillna(value)
         X_val_f[col] = X_val_f[col].fillna(value)
         X_test_f[col] = X_test_f[col].fillna(value)
+
+    for col, prior_col in mean_rate_rowwise:
+        X_train_f[col] = X_train_f[col].fillna(
+            train_df.reindex(X_train.index)[prior_col].fillna(global_fail_rate)
+        )
+        X_val_f[col] = X_val_f[col].fillna(
+            valid_df.reindex(X_val.index)[prior_col].fillna(global_fail_rate)
+        )
+        X_test_f[col] = X_test_f[col].fillna(
+            test_df.reindex(X_test.index)[prior_col].fillna(global_fail_rate)
+        )
+        imputation_values[col] = float(global_fail_rate)
 
     return X_train_f, X_val_f, X_test_f, imputation_values
 
