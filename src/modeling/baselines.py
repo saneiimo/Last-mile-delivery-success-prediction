@@ -12,7 +12,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier
 
 from src.modeling.metrics import evaluate_binary_classification
-from src.modeling.splits import prepare_split_data
+from src.modeling.splits import prepare_split_data, prepare_split_frames, build_X_y
 from src.modeling.thresholds import tune_threshold_max_precision_failure
 
 ModelSpec = tuple[str, object, bool]
@@ -95,7 +95,7 @@ def build_default_model_specs(
 
 def run_baseline_models(
     *,
-    df: pd.DataFrame,
+    df: pd.DataFrame | None = None,
     features: list[str],
     label: str | list[str] | tuple[str, ...],
     min_recall_failure: float = 0.01,
@@ -107,6 +107,7 @@ def run_baseline_models(
     normalize_features: bool = True,
     model_specs: list[ModelSpec] | None = None,
     print_progress: bool = True,
+    split_frames: dict[str, object] | None = None,
 ) -> dict[str, object]:
     """
     Train baseline models, tune validation thresholds for precision on class 1,
@@ -115,19 +116,46 @@ def run_baseline_models(
     Pass `model_specs` to override the default 5-model baseline set.
     Optional label-group lists are used to apply train-based imputation rules.
 
-    `df` is the processed dataframe which is split in this function to train/val/test
+    Parameters
+    ----------
+    df
+        The processed dataframe to split. Required when ``split_frames`` is not
+        provided.
+    split_frames
+        Pre-computed split frames from ``prepare_split_frames``.  When provided,
+        the expensive split-and-impute step is skipped and only ``build_X_y`` is
+        called.  Pass this when experimenting with different ``features`` lists on
+        the same dataset to avoid redundant work.
+
+    Either ``df`` or ``split_frames`` must be supplied.
     """
     label_col = _resolve_label_col(label)
-    # Split the data, impute missing values, and normalize
-    split_data = prepare_split_data(
-        df=df,
-        features=features,
-        label_col=label_col,
-        delivery_labels=delivery_labels,
-        failed_labels=failed_labels,
-        rate_labels=rate_labels,
-        normalize_features=normalize_features,
-    )
+
+    if split_frames is not None:
+        split_data = {
+            **split_frames,
+            **build_X_y(
+                split_frames,
+                features=features,
+                label_col=label_col,
+                normalize_features=normalize_features,
+            ),
+        }
+    else:
+        if df is None:
+            raise ValueError(
+                "Provide either `df` (full dataset) or pre-computed `split_frames` "
+                "from `prepare_split_frames`."
+            )
+        split_data = prepare_split_data(
+            df=df,
+            features=features,
+            label_col=label_col,
+            delivery_labels=delivery_labels,
+            failed_labels=failed_labels,
+            rate_labels=rate_labels,
+            normalize_features=normalize_features,
+        )
 
     y_train = split_data["y_train"]
     n_pos = int((y_train == 1).sum())
