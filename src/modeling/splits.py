@@ -32,7 +32,7 @@ def prepare_split_data(
 
     X_train_f, X_val_f, X_test_f, imputation_values = _impute_features_from_train(
         train_df=train_df,
-        valid_df=valid_df
+        valid_df=valid_df,
         test_df=test_df,
         X_train=X_train,
         X_val=X_val,
