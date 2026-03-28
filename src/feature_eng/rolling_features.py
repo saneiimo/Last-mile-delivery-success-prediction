@@ -134,16 +134,6 @@ def smooth_fail_rates(
     fail_rate_labels = []
     labels = [tot_del_labels, failed_del_labels, fail_rate_labels]
 
-    def _append_column_labels(
-        label_groups: Sequence[MutableSequence[str]],
-        new_labels: Sequence[str],
-    ) -> None:
-        """
-        Append each label in `new_labels` to the corresponding list in `label_groups`.
-        """
-        for label, group in zip(new_labels, label_groups):
-            group.append(label)
-
     # Find the global jobs used to define the prior fail rates
     # Here we are defining priors for expanding and rolling fail rates
     # based on the respective global fail rates.
@@ -222,42 +212,6 @@ def smooth_fail_rates(
 # ---------------------------------------------------------------------------
 # Shared private helpers
 # ---------------------------------------------------------------------------
-
-
-def _create_rolling_jobs(
-    rolling_features: dict[str, list[str]] = ROLLING_FEATURES,
-    time_windows: list[int | None] = TIME_WINDOWS,
-    agg_func: str = "sum",
-    drop_policy: Mapping[str, bool] = ROLLING_DROP_POLICY,
-) -> list[dict[str, object]]:
-    """
-    Build rolling job configs.
-    Each job includes:
-    - grouping columns and window settings
-    - output label names
-    - `drop_bad_addresses_for_rolling`: whether rolling stats should be computed
-      on good addresses only, then merged back to the full dataframe.
-    """
-    output: list[dict[str, object]] = []
-
-    for name, cols in rolling_features.items():
-        drop_bad = bool(drop_policy.get(name, False))
-        for window in time_windows:
-            base_suffix = f"_{window}d" if window is not None else "_xpdng"
-            metric_suffix = f"{base_suffix}_{agg_func}_{name}"
-            output.append(
-                {
-                    "name_tag": name,
-                    "col_names": cols,
-                    "time_window": window,
-                    "tot_deliveries_label": f"deliveries{metric_suffix}",
-                    "failed_deliveries_label": f"failed_deliveries{metric_suffix}",
-                    "smoothed_fail_rate_label": f"fail_rate{base_suffix}_mean_{name}",
-                    "drop_bad_addresses_for_rolling": drop_bad,
-                }
-            )
-
-    return sorted(output, key=lambda j: j["name_tag"])
 
 
 def _add_rolling_feature(
@@ -490,3 +444,50 @@ def _compute_rolling_feature(
     result.loc[rolled.index, list(out_cols)] = rolled.to_numpy()
 
     return result
+
+
+def _create_rolling_jobs(
+    rolling_features: dict[str, list[str]] = ROLLING_FEATURES,
+    time_windows: list[int | None] = TIME_WINDOWS,
+    agg_func: str = "sum",
+    drop_policy: Mapping[str, bool] = ROLLING_DROP_POLICY,
+) -> list[dict[str, object]]:
+    """
+    Build rolling job configs.
+    Each job includes:
+    - grouping columns and window settings
+    - output label names
+    - `drop_bad_addresses_for_rolling`: whether rolling stats should be computed
+      on good addresses only, then merged back to the full dataframe.
+    """
+    output: list[dict[str, object]] = []
+
+    for name, cols in rolling_features.items():
+        drop_bad = bool(drop_policy.get(name, False))
+        for window in time_windows:
+            base_suffix = f"_{window}d" if window is not None else "_xpdng"
+            metric_suffix = f"{base_suffix}_{agg_func}_{name}"
+            output.append(
+                {
+                    "name_tag": name,
+                    "col_names": cols,
+                    "time_window": window,
+                    "tot_deliveries_label": f"deliveries{metric_suffix}",
+                    "failed_deliveries_label": f"failed_deliveries{metric_suffix}",
+                    "smoothed_fail_rate_label": f"fail_rate{base_suffix}_mean_{name}",
+                    "drop_bad_addresses_for_rolling": drop_bad,
+                }
+            )
+
+    return sorted(output, key=lambda j: j["name_tag"])
+
+
+def _append_column_labels(
+    label_groups: Sequence[MutableSequence[str]],
+    new_labels: Sequence[str],
+) -> None:
+    """
+    Append each label in `new_labels` to the corresponding list in `label_groups`.
+    """
+    for label, group in zip(new_labels, label_groups):
+        group.append(label)

@@ -10,9 +10,6 @@ Interaction features such as route_id * time_of_day, postal_code * route_id
 Bayesian smoothing: failure_rate = (failures + alpha * global) / (total + alpha)
 
 Prior: A) single global prior, B) Hierarchical prior
-the prior should be global, or feature-specific. i.e., when using a prior for a FSA-level
-fail rate, should we use the average (rolling/expanding?) fail rate for the terminal or the global fail rate?
-I guess fail rate for (if it is not calculated as sum(rolling_failures)/ sum(rolling_deliveries)) should be equal for the global or feature specific level
 
 Use logit(p) instead of p: logit(p) = log (p / (1 - p)) using smoothed probabilities.
 Add vairance of a bernoulli estimate as var(p) = p (1 - p) / (n + alpha)
