@@ -1,7 +1,7 @@
 import warnings
 import numpy as np
 import pandas as pd
-from collections.abc import Sequence
+from collections.abc import Sequence, Mapping
 from sklearn.preprocessing import StandardScaler
 from src.feature_eng.rolling_features import (
     _extract_name_tag,
@@ -28,6 +28,7 @@ def prepare_split_data(
     global_key: str = GLOBAL_PRIOR_KEY,
     train_val_test_split: Sequence[float] = TRAIN_VAL_TEST,
     date_col: str = DATE_COL,
+    alpha_by_feature: Mapping[str, float] = ALPHA,
     normalize_features: bool = False,
 ) -> dict[str, object]:
     """
@@ -63,6 +64,7 @@ def prepare_split_data(
         global_key=global_key,
         train_val_test_split=train_val_test_split,
         date_col=date_col,
+        alpha_by_feature=alpha_by_feature,
     )
 
     xy = build_X_y(
@@ -84,6 +86,7 @@ def prepare_split_frames(
     global_key: str = GLOBAL_PRIOR_KEY,
     train_val_test_split: Sequence[float] = TRAIN_VAL_TEST,
     date_col: str = DATE_COL,
+    alpha_by_feature: Mapping[str, float] = ALPHA,
 ) -> dict[str, object]:
     """
     Chronologically split *df*, apply train-fitted imputation, and patch derived
@@ -114,6 +117,7 @@ def prepare_split_frames(
         failed_labels=failed_labels,
         rate_labels=rate_labels,
         global_key=global_key,
+        alpha_by_feature=alpha_by_feature,
     )
 
     for frame in (train_df_f, valid_df_f, test_df_f):
@@ -263,6 +267,7 @@ def _impute_features_from_train(
     delivery_labels: list[str],
     failed_labels: list[str],
     rate_labels: list[str],
+    alpha_by_feature: Mapping[str, float] = ALPHA,
     delivery_flag_col: str = DELIVERY_FLAG_COL,
     failed_flag_col: str = FAILED_FLAG_COL,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, float]]:
@@ -337,8 +342,11 @@ def _impute_features_from_train(
                     stacklevel=2,
                 )
                 continue
+            alpha_keys = set(alpha_by_feature.keys())
+            alpha_keys.add(global_key)
+            name_tag = _extract_name_tag(col, alpha_keys)
             # e.g. fail_rate_10d_mean_FSA -> fail_rate_10d_mean_global
-            prior_col = col.replace(col.rsplit("_", 1)[-1], global_key, 1)
+            prior_col = col.replace(name_tag, global_key, 1)
 
             if prior_col not in train_df.columns:
                 warnings.warn(
@@ -403,8 +411,8 @@ def _recompute_derived_after_imputation(
     Operates **in-place** on *df*; returns nothing.
 
     Recomputation rules (matching ``add_logit_and_se``):
-        - ``{rate_col}_logit``       = log(p / (1 − p)),  p clipped to (eps, 1−eps)
-        - ``{delivery_col}_SE``      = sqrt(p·(1−p) / (n + α))
+        - ``{rate_col}_logit``       = log(p / (1 - p)),  p clipped to (eps, 1-eps)
+        - ``{delivery_col}_SE``      = sqrt(p·(1-p) / (n + alpha))
         - ``{delivery_col}_logcount`` = log(n + 1)
     """
 
