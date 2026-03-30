@@ -206,11 +206,7 @@ def smooth_fail_rates(
             ),
             index=out.index,
         )
-        # If the feature has no prior history, fall back to the global fail rate.
-        new_cols[output_col] = smoothed.where(
-            out[total_col].notna(),
-            out[global_output_col],
-        )
+        new_cols[output_col] = smoothed
         _append_column_labels(labels, [total_col, failed_col, output_col])
 
     if new_cols:
