@@ -96,6 +96,7 @@ def build_default_model_specs(
 def run_baseline_models(
     *,
     df: pd.DataFrame | None = None,
+    split_frames: dict[str, object] | None = None,
     features: list[str],
     label: str | list[str] | tuple[str, ...],
     min_recall_failure: float = 0.01,
