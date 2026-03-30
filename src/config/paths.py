@@ -21,3 +21,7 @@ DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 USER_AGENT: str = "mosi.saneii@gmail.com"  # REQUIRED by Nominatim policy
 BASE_URL: str = "https://nominatim.openstreetmap.org/search"
+
+# Model artifacts
+ARTIFACTS_DIR = PROJECT_ROOT / "artifacts"
+MODEL_CACHE_DIR = ARTIFACTS_DIR / "model_cache"

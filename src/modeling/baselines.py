@@ -1,8 +1,10 @@
 """Train, threshold-tune, and evaluate the baseline model family."""
 
 from __future__ import annotations
+from pathlib import Path
 import numpy as np
 import pandas as pd
+from src.config.paths import MODEL_CACHE_DIR
 import lightgbm as lgb
 import xgboost as xgb
 from catboost import CatBoostClassifier
@@ -12,6 +14,11 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier
 
 from src.modeling.metrics import evaluate_binary_classification
+from src.modeling.model_cache import (
+    build_cache_signature,
+    load_cached_model,
+    save_cached_model,
+)
 from src.modeling.splits import prepare_split_data, prepare_split_frames, build_X_y
 from src.modeling.thresholds import tune_threshold_max_precision_failure
 
@@ -108,6 +115,9 @@ def run_baseline_models(
     normalize_features: bool = True,
     model_specs: list[ModelSpec] | None = None,
     print_progress: bool = True,
+    use_model_cache: bool = True,
+    force_retrain: bool = False,
+    model_cache_dir: str | Path = MODEL_CACHE_DIR,
 ) -> dict[str, object]:
     """
     Train baseline models, tune validation thresholds for precision on class 1,
@@ -115,6 +125,8 @@ def run_baseline_models(
 
     Pass `model_specs` to override the default 5-model baseline set.
     Optional label-group lists are used to apply train-based imputation rules.
+    Optionally caches fitted model artifacts and reuses them when the training
+    inputs and model parameters are unchanged.
 
     Parameters
     ----------
@@ -126,6 +138,13 @@ def run_baseline_models(
         the expensive split-and-impute step is skipped and only ``build_X_y`` is
         called.  Pass this when experimenting with different ``features`` lists on
         the same dataset to avoid redundant work.
+    use_model_cache
+        If True, load previously-fitted model artifacts when a cache key built
+        from train data + model parameters matches.
+    force_retrain
+        If True, bypass cache lookup and always re-fit each model.
+    model_cache_dir
+        Directory used to persist model artifacts.
 
     Either ``df`` or ``split_frames`` must be supplied.
     """
@@ -175,6 +194,8 @@ def run_baseline_models(
     best_thresholds: dict[str, float] = {}
     val_metrics: dict[str, dict[str, float]] = {}
     test_metrics: dict[str, dict[str, float]] = {}
+    cache_status: dict[str, str] = {}
+    cache_root = Path(model_cache_dir)
 
     for model_name, model, uses_filled in model_specs:
         fit_result = _fit_and_validate_model(
@@ -186,16 +207,23 @@ def run_baseline_models(
             use_mild_weights=use_mild_weights,
             xgb_scale_pos_weight=spw,
             print_progress=print_progress,
+            use_model_cache=use_model_cache,
+            force_retrain=force_retrain,
+            cache_root=cache_root,
+            features=features,
+            label_col=label_col,
         )
 
         models[model_name] = fit_result["model"]
         best_thresholds[model_name] = fit_result["threshold"]
         val_metrics[fit_result["val_name"]] = fit_result["val_metric_row"]
+        cache_status[model_name] = fit_result["cache_status"]
 
         outputs[model_name] = {
             "val_proba": fit_result["val_proba"],
             "val_pred": fit_result["val_pred"],
             "threshold": fit_result["threshold"],
+            "cache_status": fit_result["cache_status"],
         }
 
     if print_progress:
@@ -223,11 +251,15 @@ def run_baseline_models(
         print(validation_summary.to_string())
         print("\nBest thresholds (from validation only):")
         print(pd.Series(best_thresholds))
+        if use_model_cache:
+            print("\nModel cache status:")
+            print(pd.Series(cache_status))
 
     return {
         "label_col": label_col,
         "models": models,
         "outputs": outputs,
+        "cache_status": cache_status,
         "best_thresholds": best_thresholds,
         "validation_summary": validation_summary,
         "test_summary": test_summary,
@@ -247,6 +279,11 @@ def _fit_and_validate_model(
     use_mild_weights: bool,
     xgb_scale_pos_weight: float,
     print_progress: bool,
+    use_model_cache: bool,
+    force_retrain: bool,
+    cache_root: Path,
+    features: list[str],
+    label_col: str,
 ) -> dict[str, object]:
     """
     Fit one model on training data and evaluate/tune threshold on validation data.
@@ -259,8 +296,42 @@ def _fit_and_validate_model(
         split_data, uses_filled, stage="train"
     )
     X_val_in, y_val = _select_inputs_for_model(split_data, uses_filled, stage="val")
+    cache_signature = build_cache_signature(
+        model=model,
+        model_name=model_name,
+        X_train=X_train_in,
+        y_train=y_train,
+        features=features,
+        label_col=label_col,
+        uses_filled=uses_filled,
+    )
 
-    model.fit(X_train_in, y_train)
+    cache_hit = False
+    if use_model_cache and not force_retrain:
+        loaded_model = load_cached_model(
+            model=model,
+            model_name=model_name,
+            cache_root=cache_root,
+            signature=cache_signature,
+        )
+        if loaded_model is not None:
+            model = loaded_model
+            cache_hit = True
+            if print_progress:
+                print(f"[{model_name}] cache hit: loaded fitted model artifact.")
+
+    if not cache_hit:
+        model.fit(X_train_in, y_train)
+        if use_model_cache:
+            save_cached_model(
+                model=model,
+                model_name=model_name,
+                cache_root=cache_root,
+                signature=cache_signature,
+            )
+            if print_progress:
+                print(f"[{model_name}] cache miss: trained and saved model artifact.")
+
     y_val_proba = model.predict_proba(X_val_in)[:, 1]
     t_best, y_val_pred = tune_threshold_max_precision_failure(
         y_val.to_numpy(),
@@ -287,6 +358,7 @@ def _fit_and_validate_model(
 
     return {
         "model": model,
+        "cache_status": "hit" if cache_hit else "miss",
         "threshold": t_best,
         "val_name": val_name,
         "val_metric_row": val_metric_row,
