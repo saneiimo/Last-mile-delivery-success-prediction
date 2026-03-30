@@ -4,6 +4,7 @@ import pandas as pd
 from collections.abc import Sequence, Mapping
 from sklearn.preprocessing import StandardScaler
 from src.feature_eng.rolling_features import (
+    add_logit_and_se,
     _extract_name_tag,
     _delivery_col_to_rate_col,
 )
@@ -408,6 +409,12 @@ def _recompute_derived_after_imputation(
     fills those source NaNs, this function recomputes derived values **only on
     the newly-filled rows**, leaving already-valid rows untouched.
 
+    To avoid duplicating the formula logic, this function delegates to
+    ``add_logit_and_se`` directly: it identifies the imputed rows via a NaN
+    mask on the derived columns, runs ``add_logit_and_se`` on that row-subset,
+    and writes the results back in-place.  Any future change to the formulas
+    in ``add_logit_and_se`` is therefore automatically reflected here.
+
     Operates **in-place** on *df*; returns nothing.
 
     Recomputation rules (matching ``add_logit_and_se``):
@@ -416,48 +423,107 @@ def _recompute_derived_after_imputation(
         - ``{delivery_col}_logcount`` = log(n + 1)
     """
 
-    alpha_keys = set(alpha_by_feature.keys())
-    alpha_keys.add(global_key)
+    # Which derived columns exist?
+    derived_cols = (
+        [f"{c}_logit" for c in rate_labels if f"{c}_logit" in df.columns]
+        + [f"{c}_SE" for c in delivery_labels if f"{c}_SE" in df.columns]
+        + [f"{c}_logcount" for c in delivery_labels if f"{c}_logcount" in df.columns]
+    )
+    if not derived_cols:
+        return
 
-    for col in rate_labels:
-        logit_col = f"{col}_logit"
-        if logit_col not in df.columns:
-            continue
-        mask = df[logit_col].isna() & df[col].notna()
-        if not mask.any():
-            continue
-        p = df.loc[mask, col].clip(lower=eps, upper=1 - eps)
-        df.loc[mask, logit_col] = np.log(p / (1 - p))
+    # Rows where at least one derived column is NaN → those were imputed
+    patch_mask = df[derived_cols].isna().any(axis=1)
+    if not patch_mask.any():
+        return
 
-    for col in delivery_labels:
-        se_col = f"{col}_SE"
-        logcount_col = f"{col}_logcount"
+    # Strip pre-existing derived [{c}_logit, {c}_SE, {c}_logcount] cols so add_logit_and_se won't duplicate them via concat
+    sub_input = df.loc[patch_mask].drop(columns=derived_cols, errors="ignore").copy()
 
-        if se_col in df.columns:
-            name_tag = _extract_name_tag(col, alpha_keys)
-            if name_tag is None and name_tag != global_key:
-                continue
-            rate_col = _delivery_col_to_rate_col(col, name_tag)
-            if rate_col not in df.columns:
-                continue
+    # Re-run add_logit_and_se on just those rows
+    sub, *_ = add_logit_and_se(
+        sub_input,
+        rate_labels=rate_labels,
+        delivery_labels=delivery_labels,
+        alpha_by_feature=alpha_by_feature,
+        global_key=global_key,
+        eps=eps,
+    )
+    # Write derived columns back (only the imputed rows)
+    cols_to_update = [col for col in derived_cols if col in sub.columns]
+    df.loc[patch_mask, cols_to_update] = sub[cols_to_update].to_numpy()
 
-            alpha = 0 if name_tag == global_key else float(alpha_by_feature[name_tag])
-            n = df[col]
-            p = df[rate_col]
 
-            se_mask = df[se_col].isna() & p.notna() & n.notna()
-            if se_mask.any():
-                p_fill = p[se_mask]
-                n_fill = n[se_mask]
-                df.loc[se_mask, se_col] = np.sqrt(
-                    p_fill * (1 - p_fill) / (n_fill + alpha)
-                )
+# def _recompute_derived_after_imputation(
+#     df: pd.DataFrame,
+#     *,
+#     rate_labels: list[str],
+#     delivery_labels: list[str],
+#     alpha_by_feature: dict[str, float] = ALPHA,
+#     global_key: str = GLOBAL_PRIOR_KEY,
+#     eps: float = 1e-15,
+# ) -> None:
+#     """
+#     Patch ``_logit``, ``_SE``, and ``_logcount`` columns on rows that were NaN
+#     before imputation.
 
-        if logcount_col in df.columns:
-            n = df[col]
-            lc_mask = df[logcount_col].isna() & n.notna()
-            if lc_mask.any():
-                df.loc[lc_mask, logcount_col] = np.log(n[lc_mask] + 1)
+#     ``add_logit_and_se`` (in ``rolling_features.py``) creates these derived
+#     columns from the raw rate/delivery data.  Where the source columns were NaN,
+#     the derived columns are also NaN.  After ``_impute_features_from_train``
+#     fills those source NaNs, this function recomputes derived values **only on
+#     the newly-filled rows**, leaving already-valid rows untouched.
+
+#     Operates **in-place** on *df*; returns nothing.
+
+#     Recomputation rules (matching ``add_logit_and_se``):
+#         - ``{rate_col}_logit``       = log(p / (1 - p)),  p clipped to (eps, 1-eps)
+#         - ``{delivery_col}_SE``      = sqrt(p·(1-p) / (n + alpha))
+#         - ``{delivery_col}_logcount`` = log(n + 1)
+#     """
+
+#     alpha_keys = set(alpha_by_feature.keys())
+#     alpha_keys.add(global_key)
+
+#     for col in rate_labels:
+#         logit_col = f"{col}_logit"
+#         if logit_col not in df.columns:
+#             continue
+#         mask = df[logit_col].isna() & df[col].notna()
+#         if not mask.any():
+#             continue
+#         p = df.loc[mask, col].clip(lower=eps, upper=1 - eps)
+#         df.loc[mask, logit_col] = np.log(p / (1 - p))
+
+#     for col in delivery_labels:
+#         se_col = f"{col}_SE"
+#         logcount_col = f"{col}_logcount"
+
+#         if se_col in df.columns:
+#             name_tag = _extract_name_tag(col, alpha_keys)
+#             if name_tag is None and name_tag != global_key:
+#                 continue
+#             rate_col = _delivery_col_to_rate_col(col, name_tag)
+#             if rate_col not in df.columns:
+#                 continue
+
+#             alpha = 0 if name_tag == global_key else float(alpha_by_feature[name_tag])
+#             alpha_n = 5 if name_tag == global_key else 0
+#             n = df[col]
+#             p = df[rate_col]
+
+#             se_mask = df[se_col].isna() & p.notna() & n.notna()
+#             if se_mask.any():
+#                 p_fill = p[se_mask]
+#                 n_fill = n[se_mask]
+#                 df.loc[se_mask, se_col] = np.sqrt(
+#                     p_fill * (1 - p_fill) / (n_fill + alpha + alpha_n)
+#                 )
+
+#         if logcount_col in df.columns:
+#             n = df[col]
+#             lc_mask = df[logcount_col].isna() & n.notna()
+#             if lc_mask.any():
+#                 df.loc[lc_mask, logcount_col] = np.log(n[lc_mask] + alpha + alpha_n)
 
 
 def _normalize_features_from_train(

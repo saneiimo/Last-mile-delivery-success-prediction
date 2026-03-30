@@ -108,7 +108,6 @@ def run_baseline_models(
     normalize_features: bool = True,
     model_specs: list[ModelSpec] | None = None,
     print_progress: bool = True,
-    split_frames: dict[str, object] | None = None,
 ) -> dict[str, object]:
     """
     Train baseline models, tune validation thresholds for precision on class 1,
