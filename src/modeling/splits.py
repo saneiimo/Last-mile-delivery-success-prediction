@@ -376,13 +376,13 @@ def _impute_features_from_train(
 
     for col, prior_col in mean_rate_rowwise:
         train_df_f[col] = train_df_f[col].fillna(
-            train_df[prior_col].fillna(global_fail_rate)
+            train_df_f[prior_col].fillna(global_fail_rate)
         )
         valid_df_f[col] = valid_df_f[col].fillna(
-            valid_df[prior_col].fillna(global_fail_rate)
+            valid_df_f[prior_col].fillna(global_fail_rate)
         )
         test_df_f[col] = test_df_f[col].fillna(
-            test_df[prior_col].fillna(global_fail_rate)
+            test_df_f[prior_col].fillna(global_fail_rate)
         )
         imputation_values[col] = float(global_fail_rate)
 
