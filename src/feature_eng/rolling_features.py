@@ -10,6 +10,7 @@ from src.config.config import (
     ROLLING_DROP_POLICY,
     GLOBAL_PRIOR_KEY,
     ALPHA,
+    ALPHA_N_GLOBAL,
     TIME_WINDOWS,
 )
 
@@ -222,6 +223,7 @@ def add_logit_and_se(
     rate_labels: list[str],
     delivery_labels: list[str],
     alpha_by_feature: Mapping[str, float] = ALPHA,
+    alpha_n_global: int = ALPHA_N_GLOBAL,
     global_key: str = GLOBAL_PRIOR_KEY,
     eps: float = 1e-15,
 ) -> tuple[pd.DataFrame, list[str], list[str], list[str]]:
@@ -281,7 +283,7 @@ def add_logit_and_se(
             )
             continue
         alpha = 0 if name_tag == global_key else float(alpha_by_feature[name_tag])
-        alpha_n = 5 if name_tag == global_key else 0
+        alpha_n = alpha_n_global if name_tag == global_key else 0
         p = df[rate_col]
         n = df[col]
         se_col = f"{col}_SE"
