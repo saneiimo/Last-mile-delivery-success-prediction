@@ -80,7 +80,10 @@ ALPHA = {
     "route": 25.0,
     "dow": 50,
 }
-
+# Used in computing SE(fail_rate) and log(deliveries)
+# for the first day of data, global deliveries is 0, so it is used to avoid
+# division by zero that leads to inf SE.
+ALPHA_N_GLOBAL = 5
 
 TIME_WINDOWS = [None, 1, 3, 7, 10]
 
