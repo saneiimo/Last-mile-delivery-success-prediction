@@ -232,7 +232,10 @@ def select_thresholds(
         Per-model result with keys:
 
         - ``threshold`` : float or ``None`` (``None`` for ``"precision_at_k"``).
-        - ``k``         : int or ``None`` (``None`` for probability-based methods).
+        - ``k_rate``    : float or ``None`` — fraction of stops to flag, returned
+          directly by ``tune_k_for_min_recall``.  Use in deployment as
+          ``max(1, round(k_rate * N_today))``.  ``None`` for probability-based
+          methods.
         - ``method``    : str — the method used (carried for ``evaluate_models``).
         - ``val_metrics``, ``val_pred``, ``val_proba``.
     """
@@ -249,18 +252,19 @@ def select_thresholds(
         )
 
         if method == "precision_at_k":
-            k: int | None = int(threshold_or_k)
+            k_rate: float | None = float(threshold_or_k)
             threshold: float | None = None
         else:
-            k = None
+            k_rate = None
             threshold = float(threshold_or_k)
 
         if print_progress:
             prec = val_metrics["precision_1"]
             rec = val_metrics["recall_1"]
-            if k is not None:
+            if k_rate is not None:
+                k_abs = max(1, round(k_rate * len(val_proba)))
                 print(
-                    f"[{model_name}] k={k} stops flagged  "
+                    f"[{model_name}] k={k_abs} stops ({k_rate:.2%} of batch)  "
                     f"precision={prec:.4f}  recall={rec:.4f}"
                 )
             else:
@@ -271,7 +275,7 @@ def select_thresholds(
 
         results[model_name] = {
             "threshold": threshold,
-            "k": k,
+            "k_rate": k_rate,
             "method": method,
             "val_metrics": val_metrics,
             "val_pred": val_pred,
@@ -292,6 +296,16 @@ def _predict_top_k(proba: np.ndarray, k: int) -> np.ndarray:
     pred = np.zeros(len(proba), dtype=int)
     pred[sorted_idx[:k]] = 1
     return pred
+
+
+def _predict_top_k_rate(proba: np.ndarray, k_rate: float) -> np.ndarray:
+    """Flag the top-K stops where K = max(1, round(k_rate * N)).
+
+    Using a rate instead of an absolute count makes the decision rule
+    robust to batches of different sizes (e.g. lighter days vs. peak days).
+    """
+    k = max(1, round(k_rate * len(proba)))
+    return _predict_top_k(proba, k)
 
 
 # ---------------------------------------------------------------------------
@@ -327,8 +341,9 @@ def evaluate_models(
     - ``best_model``         : name of the model with highest test PR-AUC.
         - ``best_threshold``     : float threshold for the best model, or ``None``
                                    if ``"precision_at_k"`` was used.
-        - ``best_k``             : int K for the best model, or ``None`` if a
-                                   probability-based method was used.
+        - ``best_k_rate``        : float fraction of stops to flag for the best model,
+                                   or ``None`` if a probability-based method was used.
+                                   Use ``max(1, round(best_k_rate * N))`` in deployment.
         - ``val_summary``        : DataFrame of validation metrics.
         - ``test_summary``       : DataFrame of test metrics.
         - ``val_metrics``        : raw dict of validation metric rows.
@@ -347,14 +362,15 @@ def evaluate_models(
     outputs: dict[str, dict] = {}
 
     for model_name, t_data in threshold_results.items():
-        threshold = t_data["threshold"]  # float or None
-        k = t_data["k"]  # int or None
+        threshold = t_data["threshold"]   # float or None
+        k_rate = t_data.get("k_rate")     # float or None
         val_proba = t_data["val_proba"]
         val_pred = t_data["val_pred"]
         test_proba = model_store["models"][model_name]["test_proba"]
 
-        if k is not None:
-            test_pred = _predict_top_k(test_proba, k)
+        if k_rate is not None:
+            # Scale K to the test-set size so the flag rate stays consistent.
+            test_pred = _predict_top_k_rate(test_proba, k_rate)
         else:
             test_pred = (test_proba >= threshold).astype(int)
 
@@ -370,7 +386,7 @@ def evaluate_models(
 
         outputs[model_name] = {
             "threshold": threshold,
-            "k": k,
+            "k_rate": k_rate,
             "val_proba": val_proba,
             "val_pred": val_pred,
             "test_proba": test_proba,
@@ -384,16 +400,17 @@ def evaluate_models(
     best_key = max(test_metrics, key=lambda m: test_metrics[m].get("pr_auc", 0))
     best_model = best_key.removesuffix(" (test)")
     best_threshold = threshold_results[best_model]["threshold"]
-    best_k = threshold_results[best_model]["k"]
+    best_k_rate = threshold_results[best_model].get("k_rate")
 
     if print_progress:
         print("\nValidation summary:")
         print(val_summary[["precision_1", "recall_1", "f1_1", "pr_auc"]].to_string())
         print("\nTest summary:")
         print(test_summary[["precision_1", "recall_1", "f1_1", "pr_auc"]].to_string())
-        if best_k is not None:
+        if best_k_rate is not None:
             print(
-                f"\nBest model (by test PR-AUC): {best_model}  (k={best_k} stops flagged)"
+                f"\nBest model (by test PR-AUC): {best_model}  "
+                f"(flag top {best_k_rate:.2%} of stops)"
             )
         else:
             print(
@@ -405,7 +422,7 @@ def evaluate_models(
         "label_col": model_store["label_col"],
         "best_model": best_model,
         "best_threshold": best_threshold,
-        "best_k": best_k,
+        "best_k_rate": best_k_rate,
         "outputs": outputs,
         "val_summary": val_summary,
         "test_summary": test_summary,
@@ -508,7 +525,7 @@ def run_baseline_models(
             name: model_store["models"][name]["model"] for name in model_store["models"]
         },
         "best_thresholds": {
-            name: t_data["k"] if t_data["k"] is not None else t_data["threshold"]
+            name: t_data["k_rate"] if t_data.get("k_rate") is not None else t_data["threshold"]
             for name, t_data in threshold_results.items()
         },
         "cache_status": model_store["cache_status"],
@@ -657,7 +674,9 @@ def _resolve_label_col(label: str | list[str] | tuple[str, ...]) -> str:
 #   thresholds = select_thresholds(
 #       model_store, method="precision_at_k", min_recall_failure=0.40
 #   )
-#   # thresholds[model_name]["k"]  → minimum headcount required (int, not a prob)
+#   # thresholds[model_name]["k"]       → absolute count on validation set
+#   # thresholds[model_name]["k_rate"]  → fraction of batch to flag (use this in deployment)
+#   # In deployment: K = max(1, round(k_rate * N_today))
 #
 # ── Stage 3: evaluate on test & recommend best model (cheap) ─────────────
 #
@@ -665,7 +684,7 @@ def _resolve_label_col(label: str | list[str] | tuple[str, ...]) -> str:
 #
 #   print(results["best_model"])        # e.g. "CatBoost"
 #   print(results["best_threshold"])    # float, or None if precision_at_k was used
-#   print(results["best_k"])            # int, or None if probability method was used
+#   print(results["best_k_rate"])       # float flag-rate, or None if prob method was used
 #   print(results["test_summary"])      # DataFrame with all model metrics
 #
 # ── One-shot call — threshold method is now configurable ─────────────────

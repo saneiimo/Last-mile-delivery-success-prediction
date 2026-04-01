@@ -110,7 +110,7 @@ def tune_k_for_min_recall(
     y_proba: np.ndarray,
     *,
     min_recall_failure: float = 0.15,
-) -> tuple[int, np.ndarray]:
+) -> tuple[float, np.ndarray]:
     """
     Answer: "What is the minimum number of stops I need to flag to catch at
     least ``min_recall_failure`` of all failures?"
@@ -121,8 +121,11 @@ def tune_k_for_min_recall(
 
     This is the workload-cost analog of ``tune_threshold_max_precision_failure``:
     both find the same operating point on the precision-recall curve, but this
-    one expresses the cutoff as a headcount (K stops flagged) rather than a
-    probability threshold — which is more intuitive for an operations audience.
+    one expresses the cutoff as a fraction of total stops (``k_rate``) rather
+    than a probability threshold or an absolute headcount.  Returning a rate
+    instead of an absolute K makes the decision rule robust to batches of
+    different sizes — in deployment, recompute K as
+    ``max(1, round(k_rate * N_today))``.
 
     Parameters
     ----------
@@ -135,10 +138,11 @@ def tune_k_for_min_recall(
 
     Returns
     -------
-    k : int
-        Minimum number of top-ranked stops to flag.
+    k_rate : float
+        Fraction of stops to flag (``k / n``).  Scale to any batch size via
+        ``max(1, round(k_rate * N))``.
     pred : np.ndarray
-        Binary prediction array (1 for the top-K stops, 0 otherwise).
+        Binary prediction array for the current batch (1 for the top-K stops).
     """
     y_true = np.asarray(y_true)
     n = len(y_proba)
@@ -146,7 +150,7 @@ def tune_k_for_min_recall(
     sorted_idx = np.argsort(y_proba)[::-1]
 
     if n_failures == 0:
-        return 0, np.zeros(n, dtype=int)
+        return 0.0, np.zeros(n, dtype=int)
 
     tp = 0
     for k in range(1, n + 1):
@@ -155,10 +159,10 @@ def tune_k_for_min_recall(
         if tp / n_failures >= min_recall_failure:
             pred = np.zeros(n, dtype=int)
             pred[sorted_idx[:k]] = 1
-            return k, pred
+            return k / n, pred
 
     # Recall floor unreachable even with all stops flagged — return everything.
-    return n, np.ones(n, dtype=int)
+    return 1.0, np.ones(n, dtype=int)
 
 
 def select_threshold(
@@ -166,7 +170,7 @@ def select_threshold(
     y_proba: np.ndarray,
     method: str,
     **kwargs,
-) -> tuple[float | int, np.ndarray]:
+) -> tuple[float, np.ndarray]:
     """
     Dispatch to the appropriate threshold selection method.
 
@@ -187,14 +191,16 @@ def select_threshold(
           Returns a **float** probability threshold.
         - ``"precision_at_k"`` — find the minimum number of stops to flag to
           reach a recall floor (same kwarg: ``min_recall_failure``).
-          Returns an **int** K (headcount), not a probability threshold.
-          Downstream code must use top-K selection, not ``proba >= t``.
+          Returns a **float** ``k_rate`` (fraction of batch to flag).
+          Downstream code must use top-K selection via
+          ``max(1, round(k_rate * N))``, not ``proba >= t``.
 
     Returns
     -------
-    tuple[float | int, np.ndarray]
-        ``(threshold_or_k, pred)`` where the first element is a float for
-        probability-based methods and an int for ``"precision_at_k"``.
+    tuple[float, np.ndarray]
+        ``(decision, pred)`` where ``decision`` is a probability threshold for
+        ``"min_recall"``/``"expected_value"``, and a flag-rate (``k / n``) for
+        ``"precision_at_k"``.
     """
     if method == "min_recall":
         return tune_threshold_max_precision_failure(y_true, y_proba, **kwargs)
