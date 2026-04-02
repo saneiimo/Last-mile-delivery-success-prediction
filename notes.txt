@@ -68,3 +68,26 @@ Option C — Hybrid (often best in logistics)
 Take:
 top 1 per route (coverage)
 PLUS global top remaining (efficiency)
+
+
+min_recall → PR-AUC is the right choice
+
+PR-AUC ranks models by their precision-recall tradeoff across all thresholds, which is exactly what min_recall is navigating. A higher PR-AUC means a better curve to pick from. The alignment is good here.
+
+expected_value → Compare total cost at the selected threshold
+
+Once you've fixed cost_fn and cost_fp, you can compute the total cost for each model at its own optimal threshold and pick the model with the lowest cost:
+
+total_cost(model) = FP * cost_fp + FN * cost_fn   (on validation set, at its optimal t)
+PR-AUC is irrelevant here — a model with lower PR-AUC could win if its probability calibration happens to hit a cheaper operating point for your specific cost ratio.
+
+precision_at_k → Compare recall at K (or precision at K)
+
+Each model gets K stops flagged. The question is: which model catches more actual failures within those K flags? So you compare either:
+
+Recall@K: what fraction of all failures did we catch in the top K? (higher is better)
+Precision@K: how many of those K flagged stops were true failures? (higher is better)
+These are the natural ranking metrics for this operating mode.
+
+
+USE MILD_WEIGHTS
