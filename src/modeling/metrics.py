@@ -13,6 +13,26 @@ from sklearn.metrics import (
 )
 
 
+def total_intervention_cost(
+    y_true: pd.Series | np.ndarray,
+    y_pred: np.ndarray,
+    *,
+    cost_fn: float,
+    cost_fp: float,
+) -> float:
+    """
+    Total cost ``FP * cost_fp + FN * cost_fn`` for binary labels.
+
+    Positive prediction (1) means "flagged for intervention". Same convention
+    as ``tune_threshold_expected_value`` in ``thresholds.py``.
+    """
+    y_true_np = np.asarray(y_true)
+    y_pred_np = np.asarray(y_pred)
+    fp = int(((y_pred_np == 1) & (y_true_np == 0)).sum())
+    fn = int(((y_pred_np == 0) & (y_true_np == 1)).sum())
+    return fp * cost_fp + fn * cost_fn
+
+
 def evaluate_binary_classification(
     name: str,
     y_true: pd.Series | np.ndarray,

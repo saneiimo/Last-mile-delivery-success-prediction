@@ -18,7 +18,10 @@ import numpy as np
 import pandas as pd
 
 from src.config.paths import MODEL_CACHE_DIR
-from src.modeling.metrics import evaluate_binary_classification
+from src.modeling.metrics import (
+    evaluate_binary_classification,
+    total_intervention_cost,
+)
 from src.modeling.model_cache import (
     build_cache_signature,
     load_cached_model,
@@ -237,10 +240,13 @@ def select_thresholds(
           ``max(1, round(k_rate * N_today))``.  ``None`` for probability-based
           methods.
         - ``method``    : str — the method used (carried for ``evaluate_models``).
+        - ``method_kwargs`` : dict — shallow copy of kwargs passed to this call
+          (needed for expected-value model selection).
         - ``val_metrics``, ``val_pred``, ``val_proba``.
     """
     y_val = np.asarray(model_store["splits"]["y_val"])
     results: dict[str, dict] = {}
+    method_kwargs_snapshot: dict[str, object] = dict(kwargs)
 
     for model_name, model_data in model_store["models"].items():
         val_proba = model_data["val_proba"]
@@ -277,6 +283,7 @@ def select_thresholds(
             "threshold": threshold,
             "k_rate": k_rate,
             "method": method,
+            "method_kwargs": dict(method_kwargs_snapshot),
             "val_metrics": val_metrics,
             "val_pred": val_pred,
             "val_proba": val_proba,
@@ -338,18 +345,19 @@ def evaluate_models(
     -------
     dict with keys:
 
-    - ``best_model``         : name of the model with highest test PR-AUC.
-        - ``best_threshold``     : float threshold for the best model, or ``None``
-                                   if ``"precision_at_k"`` was used.
-        - ``best_k_rate``        : float fraction of stops to flag for the best model,
-                                   or ``None`` if a probability-based method was used.
-                                   Use ``max(1, round(best_k_rate * N))`` in deployment.
-        - ``val_summary``        : DataFrame of validation metrics.
-        - ``test_summary``       : DataFrame of test metrics.
-        - ``val_metrics``        : raw dict of validation metric rows.
-        - ``test_metrics``       : raw dict of test metric rows.
-        - ``outputs``            : per-model predictions and probabilities.
-        - ``label_col``          : target column name.
+    - ``best_model``         : name of the recommended model.  When
+      ``threshold_results[*]["method"] == "expected_value"``, chosen by **minimum**
+      validation ``FP*cost_fp + FN*cost_fn`` at each model's tuned threshold.
+      Otherwise chosen by **highest test PR-AUC**.
+    - ``selection_criterion`` : ``"val_total_cost"`` or ``"test_pr_auc"``.
+    - ``val_total_cost_by_model`` : dict ``model_name -> cost`` when criterion is
+      ``val_total_cost``; otherwise ``None``.
+    - ``best_threshold``     : float threshold for the best model, or ``None``
+      if ``"precision_at_k"`` was used.
+    - ``best_k_rate``        : float fraction of stops to flag for the best model,
+      or ``None`` if a probability-based method was used.
+    - ``val_summary`` / ``test_summary`` / ``val_metrics`` / ``test_metrics`` /
+      ``outputs`` / ``label_col``.
     """
     y_val = np.asarray(model_store["splits"]["y_val"])
     y_test = np.asarray(model_store["splits"]["y_test"])
@@ -396,9 +404,44 @@ def evaluate_models(
     val_summary = pd.DataFrame(val_metrics).T
     test_summary = pd.DataFrame(test_metrics).T
 
-    # Best model by test PR-AUC (threshold-agnostic ranking metric).
-    best_key = max(test_metrics, key=lambda m: test_metrics[m].get("pr_auc", 0))
-    best_model = best_key.removesuffix(" (test)")
+    first = next(iter(threshold_results.values()))
+    method = first["method"]
+    methods = {d["method"] for d in threshold_results.values()}
+    if len(methods) > 1:
+        raise ValueError(
+            "evaluate_models expects a homogeneous ``threshold_results`` (one ``method`` "
+            f"for all models); got {methods!r}."
+        )
+
+    val_total_cost_by_model: dict[str, float] | None = None
+    if method == "expected_value":
+        val_total_cost_by_model = {}
+        for model_name, t_data in threshold_results.items():
+            mk = t_data.get("method_kwargs") or {}
+            cost_fn = mk.get("cost_fn")
+            cost_fp = mk.get("cost_fp")
+            if cost_fn is None or cost_fp is None:
+                raise ValueError(
+                    "expected_value model selection requires ``cost_fn`` and ``cost_fp`` "
+                    "in each threshold result's ``method_kwargs`` (pass them to "
+                    "``select_thresholds``)."
+                )
+            val_total_cost_by_model[model_name] = total_intervention_cost(
+                y_val,
+                t_data["val_pred"],
+                cost_fn=float(cost_fn),
+                cost_fp=float(cost_fp),
+            )
+        best_model = min(
+            val_total_cost_by_model,
+            key=lambda n: (val_total_cost_by_model[n], n),
+        )
+        selection_criterion = "val_total_cost"
+    else:
+        best_key = max(test_metrics, key=lambda m: test_metrics[m].get("pr_auc", 0))
+        best_model = best_key.removesuffix(" (test)")
+        selection_criterion = "test_pr_auc"
+
     best_threshold = threshold_results[best_model]["threshold"]
     best_k_rate = threshold_results[best_model].get("k_rate")
 
@@ -407,7 +450,13 @@ def evaluate_models(
         print(val_summary[["precision_1", "recall_1", "f1_1", "pr_auc"]].to_string())
         print("\nTest summary:")
         print(test_summary[["precision_1", "recall_1", "f1_1", "pr_auc"]].to_string())
-        if best_k_rate is not None:
+        if method == "expected_value" and val_total_cost_by_model is not None:
+            print(f"\nValidation intervention cost by model: {val_total_cost_by_model}")
+            print(
+                f"\nBest model (by min validation cost): {best_model}  "
+                f"(cost={val_total_cost_by_model[best_model]:.4f})"
+            )
+        elif best_k_rate is not None:
             print(
                 f"\nBest model (by test PR-AUC): {best_model}  "
                 f"(flag top {best_k_rate:.2%} of stops)"
@@ -421,6 +470,8 @@ def evaluate_models(
     return {
         "label_col": model_store["label_col"],
         "best_model": best_model,
+        "selection_criterion": selection_criterion,
+        "val_total_cost_by_model": val_total_cost_by_model,
         "best_threshold": best_threshold,
         "best_k_rate": best_k_rate,
         "outputs": outputs,
