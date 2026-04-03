@@ -46,6 +46,7 @@ def init_state(
 # JSON serialisation helper
 # ---------------------------------------------------------------------------
 
+
 def _safe_serialize(obj: Any) -> Any:
     """Convert pandas / numpy types to plain Python builtins for JSON."""
     if isinstance(obj, np.integer):
@@ -56,7 +57,7 @@ def _safe_serialize(obj: Any) -> Any:
         return bool(obj)
     if isinstance(obj, (datetime.date, datetime.datetime)):
         return obj.isoformat()
-    if hasattr(obj, "isoformat"):          # pd.Timestamp
+    if hasattr(obj, "isoformat"):  # pd.Timestamp
         return obj.isoformat()
     raise TypeError(f"Object of type {type(obj)} is not JSON serializable")
 
@@ -65,12 +66,15 @@ def _df_to_records(df: pd.DataFrame) -> list[dict]:
     """Serialize a DataFrame to a list of plain-Python dicts."""
     # pandas .to_json handles NaN → null and Timestamps → ISO strings correctly.
     # Using date_format="iso" ensures datetime columns serialize consistently.
-    return json.loads(df.to_json(orient="records", date_format="iso", default_handler=str))
+    return json.loads(
+        df.to_json(orient="records", date_format="iso", default_handler=str)
+    )
 
 
 # ---------------------------------------------------------------------------
 # FastAPI app factory (all heavy imports are inside this function)
 # ---------------------------------------------------------------------------
+
 
 def create_app():
     """Create and return the FastAPI application object."""
@@ -85,8 +89,12 @@ def create_app():
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://127.0.0.1:8000", "http://localhost:8000",
-                       "http://127.0.0.1:*", "http://localhost:*"],
+        allow_origins=[
+            "http://127.0.0.1:8000",
+            "http://localhost:8000",
+            "http://127.0.0.1:*",
+            "http://localhost:*",
+        ],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -116,7 +124,7 @@ def create_app():
     async def route_data(
         date: str = Query(...),
         terminal: str = Query(...),
-        routes: str = Query(default=""),   # comma-separated route IDs (empty = all)
+        routes: str = Query(default=""),  # comma-separated route IDs (empty = all)
     ):
         if _ui_frame is None or _filter_options is None:
             raise HTTPException(status_code=503, detail="Server not initialised.")
@@ -143,17 +151,23 @@ def create_app():
         subset["actual"] = subset["y_true"]
 
         keep_cols = [
-            "event_datetime", "event_date", "terminal_id", "route_id", "seq_num",
-            "address_line", "municip_nam", "gps_latitude", "gps_longitude",
-            "prob", "actual",
+            "event_datetime",
+            "event_date",
+            "terminal_id",
+            "route_id",
+            "seq_num",
+            "address_line",
+            "municip_nam",
+            "gps_latitude",
+            "gps_longitude",
+            "prob",
+            "actual",
         ]
         keep_cols = [c for c in keep_cols if c in subset.columns]
         subset = subset[keep_cols]
 
         # compute stop-counts per route for RouteSelector bubble sizing
-        stop_counts: dict[str, int] = (
-            subset.groupby("route_id").size().to_dict()
-        )
+        stop_counts: dict[str, int] = subset.groupby("route_id").size().to_dict()
         # convert keys to strings for consistent JS consumption
         stop_counts = {str(k): int(v) for k, v in stop_counts.items()}
 
@@ -251,9 +265,7 @@ def create_app():
         model = model_data["model"]
         uses_filled = model_data.get("uses_filled", False)
         norm_stats = (
-            _model_store["splits"].get("normalization_stats")
-            if uses_filled
-            else None
+            _model_store["splits"].get("normalization_stats") if uses_filled else None
         )
 
         from src.visualization.ui_data import build_time_chart_data
@@ -267,8 +279,8 @@ def create_app():
                 implied_threshold=_last_decision["implied_threshold"],
                 decision_type=_last_decision["decision_type"],
                 decision_value=_last_decision["decision_value"],
-                start_time=START_TIME if START_TIME is not None else "07:00",
-                end_time=END_TIME if END_TIME is not None else "20:00",
+                start_time=START_TIME if START_TIME is not None else "08:00",
+                end_time=END_TIME if END_TIME is not None else "19:00",
                 normalization_stats=norm_stats,
             )
         except Exception as exc:

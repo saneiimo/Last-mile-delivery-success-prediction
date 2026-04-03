@@ -388,9 +388,21 @@ def build_time_chart_data(
     if "datetime" in ref_out and hasattr(ref_out["datetime"], "isoformat"):
         ref_out["datetime"] = ref_out["datetime"].isoformat()
 
+    # Compute x-axis bounds in minutes for the frontend chart.
+    def _time_to_minute(t: Any) -> int:
+        import datetime as _dt
+        if isinstance(t, _dt.time):
+            return t.hour * 60 + t.minute
+        if isinstance(t, str):
+            h, m = map(int, t.strip().split(":")[:2])
+            return h * 60 + m
+        return 0
+
     return {
         "curves": curves_df.to_dict(orient="records"),
         "reference": ref_out,
         "decision_line": implied_threshold,
         "decision_label": label,
+        "start_minute": _time_to_minute(start_time),
+        "end_minute": _time_to_minute(end_time),
     }

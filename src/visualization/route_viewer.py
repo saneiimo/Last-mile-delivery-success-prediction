@@ -1639,16 +1639,22 @@ function InterventionMapView({ allStops, routeStops, selectedStop, showGradient,
 
 /* ---------- TimeChart ---------- */
 
-function TimeChart({ stopIdx, stop, onClose }) {
+function TimeChart({ stopIdx, stop, onClose, showLabels }) {
   const canvasRef = useRef(null);
   const chartRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [chartData, setChartData] = useState(null);
+  // 0 = bottom = reference/attempted day; 4 = top = furthest future day
+  const [selectedDayIdx, setSelectedDayIdx] = useState(0);
 
+  // Effect 1: fetch data only when the stop changes; reset slider to reference day
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setChartData(null);
+    setSelectedDayIdx(0);
 
     fetch('/api/time-chart', {
       method: 'POST',
@@ -1656,119 +1662,200 @@ function TimeChart({ stopIdx, stop, onClose }) {
       body: JSON.stringify({ stop_index: stopIdx }),
     })
       .then(r => { if (!r.ok) throw new Error('Failed to load chart'); return r.json(); })
-      .then(data => {
-        if (cancelled) return;
-        setLoading(false);
-        if (!canvasRef.current) return;
-
-        // Only plot the curve for the same day_name as the reference delivery
-        const refDayName = data.reference?.day_name ?? null;
-        const sameDayCurves = refDayName
-          ? data.curves.filter(dc => dc.day_name === refDayName)
-          : data.curves;
-        sameDayCurves.sort((a, b) => a.event_minute - b.event_minute);
-
-        const datasets = [{
-          label: refDayName || 'Curve',
-          data: sameDayCurves.map(dc => ({ x: dc.event_minute, y: dc.proba_failure })),
-          borderColor: '#6366f1',
-          backgroundColor: '#6366f118',
-          borderWidth: 2,
-          pointRadius: 0,
-          tension: 0.3,
-          fill: false,
-        }];
-
-        // Threshold line
-        const xMin = sameDayCurves[0]?.event_minute ?? 0;
-        const xMax = sameDayCurves[sameDayCurves.length - 1]?.event_minute ?? 1200;
-        datasets.push({
-          label: data.decision_label || 'Threshold',
-          data: [{ x: xMin, y: data.decision_line }, { x: xMax, y: data.decision_line }],
-          borderColor: '#dc2626',
-          borderDash: [6, 4],
-          borderWidth: 2,
-          pointRadius: 0,
-          fill: false,
-        });
-
-        // Reference marker — actual delivery
-        if (data.reference && data.reference.minute != null) {
-          const refTime = stop && stop.event_datetime ? stop.event_datetime.slice(11, 16) : '';
-          const refRank = stop ? (stop.seq_num ?? '') : '';
-          // Blue = successful delivery (y_true=0), Red = failed delivery (y_true=1)
-          const markerColor = (stop && stop.y_true === 1) ? '#ef4444' : '#3b82f6';
-          datasets.push({
-            label: 'Attempted delivery',
-            data: [{ x: data.reference.minute, y: data.reference.proba_failure ?? data.decision_line }],
-            borderColor: markerColor,
-            backgroundColor: markerColor,
-            pointRadius: 7,
-            pointStyle: 'circle',
-            showLine: false,
-            _refTime: refTime,
-            _refRank: refRank,
-          });
-        }
-
-        if (chartRef.current) chartRef.current.destroy();
-        chartRef.current = new Chart(canvasRef.current, {
-          type: 'line',
-          data: { datasets },
-          options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            interaction: { mode: 'nearest', intersect: false },
-            scales: {
-              x: {
-                type: 'linear',
-                title: { display: true, text: 'Minute of day', font: { size: 11 } },
-                ticks: {
-                  callback: v => {
-                    const h = Math.floor(v / 60), m = v % 60;
-                    return String(h).padStart(2,'0') + ':' + String(m).padStart(2,'0');
-                  },
-                  font: { size: 10 },
-                },
-              },
-              y: {
-                title: { display: true, text: 'P(failure)', font: { size: 11 } },
-                min: 0, max: 1,
-                ticks: { font: { size: 10 } },
-              },
-            },
-            plugins: {
-              legend: { display: false },
-              tooltip: { callbacks: {
-                title: () => '',
-                label: ctx => {
-                  if (ctx.dataset._refTime !== undefined) {
-                    const lines = ['Attempted: ' + ctx.dataset._refTime];
-                    if (ctx.dataset._refRank) lines.push('Rank: ' + ctx.dataset._refRank);
-                    return lines;
-                  }
-                  return ctx.dataset.label + ': ' + (ctx.parsed.y * 100).toFixed(1) + '%';
-                },
-              } },
-            },
-          },
-        });
-      })
+      .then(data => { if (!cancelled) { setLoading(false); setChartData(data); } })
       .catch(e => { if (!cancelled) { setError(e.message); setLoading(false); } });
 
-    return () => { cancelled = true; if (chartRef.current) { chartRef.current.destroy(); chartRef.current = null; } };
+    return () => { cancelled = true; };
   }, [stopIdx]);
 
+  // Derive ordered unique day names from curves (backend emits them in chronological order)
+  const orderedDays = chartData ? (() => {
+    const seen = new Set(), days = [];
+    for (const dc of chartData.curves) {
+      if (!seen.has(dc.day_name)) { days.push(dc.day_name); seen.add(dc.day_name); }
+    }
+    return days;
+  })() : [];
+
+  // Effect 2: (re)build chart whenever data, day selection, or labels toggle changes
+  useEffect(() => {
+    if (!chartData || !canvasRef.current) return;
+
+    const data = chartData;
+    const selectedDayName = orderedDays[selectedDayIdx] ?? orderedDays[0] ?? null;
+    const isRefDay = selectedDayIdx === 0;
+
+    const displayCurves = selectedDayName
+      ? data.curves.filter(dc => dc.day_name === selectedDayName)
+      : [...data.curves];
+    displayCurves.sort((a, b) => a.event_minute - b.event_minute);
+
+    const xMin = data.start_minute ?? (displayCurves[0]?.event_minute ?? 0);
+    const xMax = data.end_minute ?? (displayCurves[displayCurves.length - 1]?.event_minute ?? 1200);
+
+    const datasets = [{
+      label: selectedDayName || 'Curve',
+      data: displayCurves.map(dc => ({ x: dc.event_minute, y: dc.proba_failure })),
+      borderColor: '#6366f1',
+      backgroundColor: '#6366f118',
+      borderWidth: 2,
+      pointRadius: 0,
+      tension: 0.3,
+      fill: false,
+    }];
+
+    // Threshold line spanning the full window
+    datasets.push({
+      label: data.decision_label || 'Threshold',
+      data: [{ x: xMin, y: data.decision_line }, { x: xMax, y: data.decision_line }],
+      borderColor: '#dc2626',
+      borderDash: [6, 4],
+      borderWidth: 2,
+      pointRadius: 0,
+      fill: false,
+    });
+
+    // Reference marker — only shown on the attempted day
+    if (isRefDay && data.reference && data.reference.minute != null) {
+      const refPoint = displayCurves.find(dc => dc.is_reference) ??
+        displayCurves.reduce((best, dc) =>
+          Math.abs(dc.event_minute - data.reference.minute) < Math.abs(best.event_minute - data.reference.minute) ? dc : best,
+          displayCurves[0]);
+      const refProba = refPoint ? refPoint.proba_failure : data.decision_line;
+      const markerColor = showLabels
+        ? ((stop && stop.y_true === 1) ? '#ef4444' : '#3b82f6')
+        : '#94a3b8';
+      datasets.push({
+        label: 'Attempted delivery',
+        data: [{ x: data.reference.minute, y: refProba }],
+        borderColor: markerColor,
+        backgroundColor: markerColor,
+        pointRadius: 7,
+        pointStyle: 'circle',
+        showLine: false,
+        _isMarker: true,
+      });
+    }
+
+    if (chartRef.current) chartRef.current.destroy();
+    chartRef.current = new Chart(canvasRef.current, {
+      type: 'line',
+      data: { datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          x: {
+            type: 'linear',
+            min: xMin,
+            max: xMax,
+            grid: { display: false },
+            ticks: {
+              stepSize: 30,
+              callback: v => {
+                if (v % 60 === 0) {
+                  return String(Math.floor(v / 60)).padStart(2,'0') + ':00';
+                }
+                return ''; // half-hour: tick mark only, no label
+              },
+              font: { size: 10 },
+              maxRotation: 45,
+              autoSkip: false,
+            },
+          },
+          y: {
+            grid: { display: false },
+            title: { display: true, text: 'P(failure)', font: { size: 11 } },
+            min: 0, max: 1,
+            ticks: { font: { size: 10 } },
+          },
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            filter: ctx => ctx.dataset._isMarker !== true,
+            callbacks: {
+              title: () => '',
+              label: ctx => {
+                const v = ctx.parsed.x;
+                const h = String(Math.floor(v / 60)).padStart(2,'0');
+                const m = String(v % 60).padStart(2,'0');
+                return [
+                  (ctx.parsed.y * 100).toFixed(1) + '%',
+                  h + ':' + m,
+                ];
+              },
+            },
+          },
+        },
+      },
+    });
+
+    return () => { if (chartRef.current) { chartRef.current.destroy(); chartRef.current = null; } };
+  }, [chartData, showLabels, selectedDayIdx]);
+
+  // Format stop info line
+  const infoLine = (() => {
+    if (!stop) return '';
+    const pc = stop.postal_code ?? '';
+    const fmtPC = pc.length === 6 ? pc.slice(0,3) + ' ' + pc.slice(3) : pc || '';
+    const refDay = chartData?.reference?.day_name ?? '';
+    const parts = [stop.address_line, fmtPC, stop.terminal_id, stop.route_id, refDay]
+      .filter(Boolean);
+    return parts.join(' | ');
+  })();
+
+  const dayAbbr = name => name ? name.slice(0, 3) : '';
+
   return (
-    <div className="time-chart-panel" style={{ height: '100%' }}>
-      <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:8 }}>
+    <div className="time-chart-panel" style={{ height: '100%', display:'flex', flexDirection:'column' }}>
+      {/* Header: title centered, close button top-right */}
+      <div style={{ position:'relative', textAlign:'center', marginBottom:2, flexShrink:0 }}>
         <span style={{ fontSize:13, fontWeight:600, color:'#334155' }}>Time-Sensitivity Chart</span>
-        <button onClick={onClose} style={{ background:'none', border:'none', cursor:'pointer', fontSize:16, color:'#94a3b8', lineHeight:1 }}>✕</button>
+        <button onClick={onClose} style={{ position:'absolute', right:0, top:0, background:'none', border:'none', cursor:'pointer', fontSize:16, color:'#94a3b8', lineHeight:1 }}>✕</button>
       </div>
+      {/* Info line */}
+      {infoLine && (
+        <div style={{ textAlign:'center', fontSize:10, color:'#64748b', marginBottom:6, flexShrink:0, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>
+          {infoLine}
+        </div>
+      )}
       {loading && <div style={{ color:'#94a3b8', fontSize:12, textAlign:'center', padding:24 }}>Loading chart…</div>}
       {error && <div style={{ color:'#dc2626', fontSize:12, textAlign:'center', padding:24 }}>{error}</div>}
-      <div style={{ flex:1, minHeight:0, position:'relative', height:'calc(100% - 36px)' }}>
-        <canvas ref={canvasRef} style={{ display: loading || error ? 'none' : 'block' }}></canvas>
+      {/* Chart + slider row */}
+      <div style={{ flex:1, minHeight:0, display:'flex', gap:4 }}>
+        <div style={{ flex:1, minHeight:0, position:'relative' }}>
+          <canvas ref={canvasRef} style={{ display: loading || error ? 'none' : 'block' }}></canvas>
+        </div>
+        {/* Vertical day slider */}
+        {!loading && !error && orderedDays.length > 0 && (
+          <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'space-between', paddingTop:8, paddingBottom:24, flexShrink:0, width:36 }}>
+            {/* Day labels top→bottom = idx 4→0; slider goes 0(bottom) to 4(top) */}
+            {[...orderedDays].reverse().map((name, revIdx) => {
+              const idx = orderedDays.length - 1 - revIdx;
+              return (
+                <span
+                  key={name}
+                  onClick={() => setSelectedDayIdx(idx)}
+                  style={{
+                    fontSize: 9, fontWeight: selectedDayIdx === idx ? 700 : 400,
+                    color: selectedDayIdx === idx ? '#6366f1' : '#94a3b8',
+                    cursor: 'pointer', userSelect: 'none', lineHeight: 1,
+                    borderBottom: selectedDayIdx === idx ? '2px solid #6366f1' : '2px solid transparent',
+                  }}
+                >{dayAbbr(name)}</span>
+              );
+            })}
+            <input
+              type="range"
+              min={0} max={orderedDays.length - 1}
+              value={selectedDayIdx}
+              onChange={e => setSelectedDayIdx(Number(e.target.value))}
+              style={{ writingMode:'vertical-lr', direction:'rtl', height:'calc(100% - 10px)', width:18, cursor:'pointer', accentColor:'#6366f1' }}
+            />
+          </div>
+        )}
       </div>
     </div>
   );
@@ -1780,7 +1867,7 @@ function StopCard({ stop, rank, inRouteView, isCollapsed, isHighlighted, showLab
   // Left border: gradient mode → prob color; else flagged=warm amber, not-flagged=soft indigo
   const borderColor = showGradient
     ? probToColor(stop.prob)
-    : (stop.flagged === 1 ? '#fb923c' : '#818cf8');
+    : '#4a646c';
   const highlightStyle = isHighlighted ? { background: '#e0f2fe', borderLeftColor: '#0ea5e9', borderLeftWidth: 4, boxShadow: '0 2px 10px rgba(14,165,233,0.2)' } : {};
 
   // Model prediction badge (always visible)
@@ -2081,6 +2168,7 @@ function StopCardList({ flaggedStops, allStops, onBack }) {
                 stopIdx={listStops[chartStopIdx]._stopIdx}
                 stop={listStops[chartStopIdx]}
                 onClose={() => setChartStopIdx(null)}
+                showLabels={showLabels}
               />
             </div>
           </>)}

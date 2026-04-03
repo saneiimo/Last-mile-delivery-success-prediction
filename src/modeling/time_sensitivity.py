@@ -54,8 +54,19 @@ def catboost_prob_vs_time_of_day(
         start=start_ts, end=end_ts, freq=f"{int(freq_minutes)}min"
     )
 
+    # Inject the actual attempt timestamp as an extra grid point when it falls
+    # within the window and isn't already on the regular grid.
+    ref_ts = pd.Timestamp(row[datetime_col])
+    ref_on_same_day = pd.Timestamp.combine(day_date.date(), ref_ts.time())
+    grid_minutes = {int(ts.hour * 60 + ts.minute) for ts in time_grid}
+    ref_minute = int(ref_on_same_day.hour * 60 + ref_on_same_day.minute)
+    if start_ts <= ref_on_same_day <= end_ts and ref_minute not in grid_minutes:
+        all_ts = sorted(list(time_grid) + [ref_on_same_day])
+    else:
+        all_ts = list(time_grid)
+
     records: list[pd.Series] = []
-    for ts in time_grid:
+    for ts in all_ts:
         records.append(
             _apply_time_updates(
                 row,
@@ -78,11 +89,13 @@ def catboost_prob_vs_time_of_day(
                 predict_batch[col] = (predict_batch[col] - stats["mean"]) / stats["std"]
     proba = model.predict_proba(predict_batch)
 
+    all_ts_series = pd.DatetimeIndex(all_ts)
     out = pd.DataFrame(
         {
-            datetime_col: time_grid,
-            minute_col: batch[minute_col].to_numpy(),
+            datetime_col: all_ts_series,
+            minute_col: [int(ts.hour * 60 + ts.minute) for ts in all_ts_series],
             "proba_failure": proba[:, positive_class_index],
+            "is_reference": [int(ts.hour * 60 + ts.minute) == ref_minute for ts in all_ts_series],
         }
     )
     if proba.shape[1] == 2:
@@ -218,19 +231,35 @@ def catboost_prob_vs_day_and_time(
     ) - pd.Timestamp.combine(dummy.date(), t_start)
 
     # --- Build one big batch — single model.predict_proba call -----------
+    # Pre-compute reference minute so we can inject it into the reference day.
+    ref_minute = int(ref_ts.hour * 60 + ref_ts.minute)
+    t_start_minute = int(t_start.hour * 60 + t_start.minute)
+    grid_minutes = {t_start_minute + int(off.total_seconds() / 60) for off in time_offsets}
+
     all_rows: list[pd.Series] = []
     day_names: list[str] = []
     day_ints: list[int] = []
     timestamps: list[pd.Timestamp] = []
     minutes: list[int] = []
+    is_reference_flags: list[bool] = []
 
-    for day_date in weekday_dates:
+    for i, day_date in enumerate(weekday_dates):
         dow = day_date.day_of_week
         day_name = _WEEKDAY_NAMES[dow]
         day_start_ts = pd.Timestamp.combine(day_date.date(), t_start)
+        day_end_ts = pd.Timestamp.combine(day_date.date(), t_end)
 
-        for offset in time_offsets:
-            ts = day_start_ts + offset
+        day_ts_list = [day_start_ts + offset for offset in time_offsets]
+
+        # On the reference day, inject the actual attempt time if it falls
+        # within the window and isn't already on the regular grid.
+        if i == 0:
+            ref_day_ts = pd.Timestamp.combine(day_date.date(), ref_ts.time())
+            if day_start_ts <= ref_day_ts <= day_end_ts and ref_minute not in grid_minutes:
+                day_ts_list = sorted(day_ts_list + [ref_day_ts])
+
+        for ts in day_ts_list:
+            ts_minute = int(ts.hour * 60 + ts.minute)
             r = _apply_time_updates(
                 row,
                 ts,
@@ -246,6 +275,7 @@ def catboost_prob_vs_day_and_time(
             day_ints.append(dow)
             timestamps.append(ts)
             minutes.append(r[minute_col])
+            is_reference_flags.append(i == 0 and ts_minute == ref_minute)
 
     batch = pd.DataFrame(all_rows)
     predict_batch = batch[feature_columns]
@@ -263,6 +293,7 @@ def catboost_prob_vs_day_and_time(
             datetime_col: timestamps,
             minute_col: minutes,
             "proba_failure": proba[:, positive_class_index],
+            "is_reference": is_reference_flags,
         }
     )
     if proba.shape[1] == 2:
