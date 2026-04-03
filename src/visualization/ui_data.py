@@ -251,6 +251,7 @@ def run_decision(
         model_store, method=method, print_progress=False, **method_kwargs
     )
     eval_results = evaluate_models(model_store, threshold_results, print_progress=False)
+    # best_model: min validation cost if method is expected_value; else max test PR-AUC.
     best_model = eval_results["best_model"]
     best_threshold = eval_results["best_threshold"]
     best_k_rate = eval_results["best_k_rate"]
