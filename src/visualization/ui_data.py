@@ -322,6 +322,7 @@ def build_time_chart_data(
     start_time="07:00",
     end_time="20:00",
     freq_minutes: int = 15,
+    normalization_stats: dict[str, dict[str, float]] | None = None,
 ) -> dict[str, Any]:
     """Produce the payload for the time-sensitivity chart.
 
@@ -370,6 +371,7 @@ def build_time_chart_data(
         start_time=start_time,
         end_time=end_time,
         freq_minutes=freq_minutes,
+        normalization_stats=normalization_stats,
     )
 
     curves_df["above_threshold"] = curves_df["proba_failure"] >= implied_threshold

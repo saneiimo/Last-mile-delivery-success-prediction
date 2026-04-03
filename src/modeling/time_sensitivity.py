@@ -33,6 +33,7 @@ def catboost_prob_vs_time_of_day(
     day_of_week_col: str | None = "dow",
     dow_dummy_prefix: str = _DOW_DUMMY_PREFIX,
     positive_class_index: int = 1,
+    normalization_stats: dict[str, dict[str, float]] | None = None,
 ) -> tuple[pd.DataFrame, pd.Timestamp]:
     """
     For one instance, vary event time within the same calendar day and
@@ -69,7 +70,13 @@ def catboost_prob_vs_time_of_day(
         )
 
     batch = pd.DataFrame(records)
-    proba = model.predict_proba(batch[feature_columns])
+    predict_batch = batch[feature_columns]
+    if normalization_stats:
+        predict_batch = predict_batch.copy()
+        for col, stats in normalization_stats.items():
+            if col in predict_batch.columns:
+                predict_batch[col] = (predict_batch[col] - stats["mean"]) / stats["std"]
+    proba = model.predict_proba(predict_batch)
 
     out = pd.DataFrame(
         {
@@ -98,6 +105,7 @@ def catboost_prob_vs_day_and_time(
     dow_dummy_prefix: str = _DOW_DUMMY_PREFIX,
     actual_col: str = "actual",
     positive_class_index: int = 1,
+    normalization_stats: dict[str, dict[str, float]] | None = None,
 ) -> tuple[pd.DataFrame, dict]:
     """
     For one stop instance, sweep ``start_time``→``end_time`` across the next
@@ -240,7 +248,13 @@ def catboost_prob_vs_day_and_time(
             minutes.append(r[minute_col])
 
     batch = pd.DataFrame(all_rows)
-    proba = model.predict_proba(batch[feature_columns])
+    predict_batch = batch[feature_columns]
+    if normalization_stats:
+        predict_batch = predict_batch.copy()
+        for col, stats in normalization_stats.items():
+            if col in predict_batch.columns:
+                predict_batch[col] = (predict_batch[col] - stats["mean"]) / stats["std"]
+    proba = model.predict_proba(predict_batch)
 
     curves = pd.DataFrame(
         {
