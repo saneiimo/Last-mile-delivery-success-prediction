@@ -26,6 +26,8 @@ dist/
 .env.*
 *.env
 
+docs/
+
 # Logs / temp files
 *.log
 *.tmp
