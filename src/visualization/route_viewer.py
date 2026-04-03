@@ -1666,11 +1666,11 @@ function TimeChart({ stopIdx, stop, onClose }) {
         const sameDayCurves = refDayName
           ? data.curves.filter(dc => dc.day_name === refDayName)
           : data.curves;
-        sameDayCurves.sort((a, b) => a.minute - b.minute);
+        sameDayCurves.sort((a, b) => a.event_minute - b.event_minute);
 
         const datasets = [{
           label: refDayName || 'Curve',
-          data: sameDayCurves.map(dc => ({ x: dc.minute, y: dc.proba_failure })),
+          data: sameDayCurves.map(dc => ({ x: dc.event_minute, y: dc.proba_failure })),
           borderColor: '#6366f1',
           backgroundColor: '#6366f118',
           borderWidth: 2,

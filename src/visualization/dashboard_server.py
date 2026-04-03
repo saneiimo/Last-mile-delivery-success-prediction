@@ -247,9 +247,17 @@ def create_app():
 
         stop_row = stops_df.iloc[stop_index]
         best_model = _last_decision["best_model"]
-        model = _model_store["models"][best_model]["model"]
+        model_data = _model_store["models"][best_model]
+        model = model_data["model"]
+        uses_filled = model_data.get("uses_filled", False)
+        norm_stats = (
+            _model_store["splits"].get("normalization_stats")
+            if uses_filled
+            else None
+        )
 
         from src.visualization.ui_data import build_time_chart_data
+        from src.config.config import START_TIME, END_TIME
 
         try:
             chart = build_time_chart_data(
@@ -259,6 +267,9 @@ def create_app():
                 implied_threshold=_last_decision["implied_threshold"],
                 decision_type=_last_decision["decision_type"],
                 decision_value=_last_decision["decision_value"],
+                start_time=START_TIME if START_TIME is not None else "07:00",
+                end_time=END_TIME if END_TIME is not None else "20:00",
+                normalization_stats=norm_stats,
             )
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
