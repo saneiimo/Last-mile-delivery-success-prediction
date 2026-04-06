@@ -19,18 +19,19 @@ def total_intervention_cost(
     *,
     cost_fn: float,
     cost_fp: float,
+    cost_tp: float = 0.0,
 ) -> float:
-    """
-    Total cost ``FP * cost_fp + FN * cost_fn`` for binary labels.
+    """Total cost ``FP * cost_fp + FN * cost_fn - TP * cost_tp`` for binary labels.
 
-    Positive prediction (1) means "flagged for intervention". Same convention
-    as ``tune_threshold_expected_value`` in ``thresholds.py``.
+    Positive prediction (1) means "flagged for intervention".
+    The ``-TP * cost_tp`` term credits correctly caught failures.
     """
     y_true_np = np.asarray(y_true)
     y_pred_np = np.asarray(y_pred)
+    tp = int(((y_pred_np == 1) & (y_true_np == 1)).sum())
     fp = int(((y_pred_np == 1) & (y_true_np == 0)).sum())
     fn = int(((y_pred_np == 0) & (y_true_np == 1)).sum())
-    return fp * cost_fp + fn * cost_fn
+    return fp * cost_fp + fn * cost_fn - tp * cost_tp
 
 
 def evaluate_binary_classification(
@@ -40,8 +41,15 @@ def evaluate_binary_classification(
     y_proba: np.ndarray | None = None,
     *,
     verbose: bool = True,
+    cost_fn: float | None = None,
+    cost_fp: float | None = None,
+    cost_tp: float = 0.0,
 ) -> dict[str, float]:
-    # Keep this output schema stable so notebook comparisons stay simple.
+    """Compute standard binary classification metrics.
+
+    When *cost_fn* and *cost_fp* are both provided the output dict also
+    contains ``"intervention_cost"`` (``FP*cost_fp + FN*cost_fn - TP*cost_tp``).
+    """
     y_true_np = np.asarray(y_true)
 
     acc = float(accuracy_score(y_true_np, y_pred))
@@ -55,7 +63,7 @@ def evaluate_binary_classification(
         zero_division=0,
     )
 
-    out = {
+    out: dict[str, float] = {
         "accuracy": acc,
         "roc_auc": roc,
         "pr_auc": pr_auc,
@@ -66,6 +74,11 @@ def evaluate_binary_classification(
         "recall_0": float(rec[0]),
         "f1_0": float(f1[0]),
     }
+
+    if cost_fn is not None and cost_fp is not None:
+        out["intervention_cost"] = total_intervention_cost(
+            y_true_np, y_pred, cost_fn=cost_fn, cost_fp=cost_fp, cost_tp=cost_tp,
+        )
 
     if verbose:
         print(f"\n=== {name} ===")
@@ -79,6 +92,8 @@ def evaluate_binary_classification(
         print(
             f"class 1 — precision: {prec[1]:.4f}, recall: {rec[1]:.4f}, f1: {f1[1]:.4f}"
         )
+        if "intervention_cost" in out:
+            print(f"intervention cost: {out['intervention_cost']:.4f}")
         print(classification_report(y_true_np, y_pred, digits=4, zero_division=0))
 
     return out

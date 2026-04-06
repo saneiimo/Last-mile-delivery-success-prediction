@@ -25,8 +25,12 @@ import pandas as pd
 # ---------------------------------------------------------------------------
 
 DECISION_CRITERIA = {
-    "min_recall": {
-        "label": "Service-Level (catch at least X% of failures)",
+    "pr_auc": {
+        "label": "Balanced (PR-AUC)",
+        # Threshold: flag the fewest stops that still meet the recall floor.
+        # Model selection: pick the model with the highest validation PR-AUC.
+        "threshold_method": "precision_at_k",
+        "selection_criterion": "pr_auc",
         "kwargs_schema": [
             {
                 "name": "min_recall_failure",
@@ -35,43 +39,45 @@ DECISION_CRITERIA = {
                 "default": 0.15,
                 "min": 0.01,
                 "max": 1.0,
-                "help": "Fraction of true failures that must be caught.",
+                "help": "Fraction of true failures that must be caught. "
+                "Flags the fewest stops that still achieve this recall.",
             },
         ],
     },
-    "expected_value": {
-        "label": "Cost-Based (minimize intervention cost)",
+    "intervention_cost": {
+        "label": "Cost-Based (Weighted)",
+        # Threshold: sweep every possible K on validation, pick the K that
+        # minimises FP*cost_fp + FN*cost_fn - TP*cost_tp — no recall floor needed.
+        # Model selection: pick the (model, K) pair with the lowest cost.
+        "threshold_method": "intervention_cost",
+        "selection_criterion": "intervention_cost",
         "kwargs_schema": [
             {
-                "name": "cost_fn",
-                "label": "Cost per missed failure ($)",
+                "name": "cost_tp",
+                "label": "Saving per caught failure ($)",
                 "type": "float",
-                "default": 12.0,
+                "default": 6.0,
                 "min": 0.0,
-                "help": "Cost incurred when a true failure is not flagged (false negative).",
+                "max": 20.0,
+                "help": "Value recovered when a true failure is correctly flagged and actioned (true positive). Subtracted from total cost.",
             },
             {
                 "name": "cost_fp",
                 "label": "Cost per false alarm ($)",
                 "type": "float",
-                "default": 8.0,
+                "default": 3.0,
                 "min": 0.0,
+                "max": 20.0,
                 "help": "Cost incurred when a non-failure stop is flagged (false positive).",
             },
-        ],
-    },
-    "precision_at_k": {
-        "label": "Capacity-Based (flag top % of stops)",
-        "kwargs_schema": [
             {
-                "name": "min_recall_failure",
-                "label": "Minimum recall (%)",
+                "name": "cost_fn",
+                "label": "Cost per missed failure ($)",
                 "type": "float",
-                "default": 0.15,
-                "min": 0.01,
-                "max": 1.0,
-                "help": "Minimum failure capture rate. Returns the smallest flag "
-                "rate (% of stops) that achieves this recall.",
+                "default": 6.0,
+                "min": 0.0,
+                "max": 20.0,
+                "help": "Cost incurred when a true failure is not flagged (false negative).",
             },
         ],
     },
@@ -218,9 +224,12 @@ def run_decision(
     terminal
         Selected terminal ID, or ``"Global"`` for all terminals on that date.
     method
-        One of ``"min_recall"``, ``"expected_value"``, ``"precision_at_k"``.
+        One of ``"min_recall"``, ``"intervention_cost"``, ``"precision_at_k"``.
+        Maps to a threshold method + model selection criterion via
+        ``DECISION_CRITERIA``.
     **method_kwargs
-        Passed to ``select_thresholds`` (e.g. ``min_recall_failure=0.40``).
+        Passed to ``select_thresholds`` (e.g. ``min_recall_failure=0.40``)
+        and/or ``evaluate_models`` (e.g. ``cost_fn``, ``cost_fp``).
 
     Returns
     -------
@@ -239,6 +248,29 @@ def run_decision(
     """
     from src.modeling.model_pipeline import select_thresholds, evaluate_models
 
+    # --- Resolve method to threshold_method + selection_criterion ----------
+    criteria_info = DECISION_CRITERIA.get(method)
+    if criteria_info is None:
+        raise ValueError(
+            f"Unknown method {method!r}. "
+            f"Choose from: {list(DECISION_CRITERIA.keys())}"
+        )
+    threshold_method = criteria_info["threshold_method"]
+    selection_criterion = criteria_info["selection_criterion"]
+
+    # Route kwargs to the right stage based on threshold method.
+    # Each method only accepts its own params — forward nothing extra.
+    _COST_PARAMS = {"cost_fn", "cost_fp", "cost_tp"}
+    _RECALL_PARAMS = {"min_recall_failure"}
+    eval_kwargs: dict[str, Any] = {}
+    thresh_kwargs: dict[str, Any] = {}
+    for k, v in method_kwargs.items():
+        if k in _COST_PARAMS:
+            thresh_kwargs[k] = v  # cost sweep needs cost params
+            eval_kwargs[k] = v   # evaluate_models needs them for the metric
+        elif k in _RECALL_PARAMS and threshold_method != "intervention_cost":
+            thresh_kwargs[k] = v  # precision_at_k / min_recall accept this
+
     # --- Scope to date + terminal -----------------------------------------
     mask = ui_frame["event_date"] == date
     if terminal != "Global":
@@ -248,10 +280,15 @@ def run_decision(
 
     # --- Threshold selection + model evaluation (on full val/test sets) ----
     threshold_results = select_thresholds(
-        model_store, method=method, print_progress=False, **method_kwargs
+        model_store, method=threshold_method, print_progress=False, **thresh_kwargs
     )
-    eval_results = evaluate_models(model_store, threshold_results, print_progress=False)
-    # best_model: min validation cost if method is expected_value; else max test PR-AUC.
+    eval_results = evaluate_models(
+        model_store,
+        threshold_results,
+        selection_criterion=selection_criterion,
+        print_progress=False,
+        **eval_kwargs,
+    )
     best_model = eval_results["best_model"]
     best_threshold = eval_results["best_threshold"]
     best_k_rate = eval_results["best_k_rate"]

@@ -1,13 +1,20 @@
-"""Threshold selection utilities for precision-focused binary classification."""
+"""Threshold selection utilities for precision-focused binary classification.
+
+Threshold tuning determines the **decision boundary** for flagging stops.
+Model selection (choosing *which* model to use) is a separate concern handled
+by ``evaluate_models`` in ``model_pipeline.py``.
+"""
 
 from __future__ import annotations
 
 import numpy as np
+
+
 def tune_threshold_max_precision_failure(
     y_true: np.ndarray,
     y_proba: np.ndarray,
     *,
-    min_recall_failure: float = 0.15,
+    min_recall_failure: float = 0.1,
     n_steps: int = 999,
 ) -> tuple[float, np.ndarray]:
     """
@@ -51,55 +58,6 @@ def tune_threshold_max_precision_failure(
             if prec1 > best_prec:
                 best_prec = prec1
                 best_t = float(t)
-
-    pred_best = (y_proba >= best_t).astype(int)
-    return best_t, pred_best
-
-
-def tune_threshold_expected_value(
-    y_true: np.ndarray,
-    y_proba: np.ndarray,
-    *,
-    cost_fn: float,
-    cost_fp: float,
-    n_steps: int = 999,
-) -> tuple[float, np.ndarray]:
-    """
-    Choose t that minimises total expected cost = FP * cost_fp + FN * cost_fn.
-
-    Equivalently, this maximises expected value relative to a no-intervention
-    baseline. The "no-intervention baseline" means: flag nothing, do nothing.
-    Under that baseline, every failure becomes a missed delivery (FN), so:
-        total cost = n_failures * cost_fn.
-
-    When you intervene (flag some stops), you trade some of those FN costs for
-    FP costs. The "expected value of intervening" is how much cost you save
-    relative to doing nothing:
-        saved = (FN_baseline - FN_current) * cost_fn  -  FP_current * cost_fp
-
-    Maximizing that saved amount is exactly the same as minimizing:
-        FP * cost_fp + FN * cost_fn., where:
-
-    - cost_fn: cost of a missed failure (false negative) — e.g. re-delivery cost
-    - cost_fp: cost of a false alarm (false positive) — e.g. unnecessary re-route
-
-    The optimal threshold shifts automatically when costs change, so this is
-    suitable for a user-facing cost-input interface without retraining.
-    """
-    y_true = np.asarray(y_true)
-    thresholds = np.linspace(0.001, 0.999, n_steps)
-
-    best_t = 0.5
-    best_ec = -np.inf
-
-    for t in thresholds:
-        pred = (y_proba >= t).astype(int)
-        fp = int(((pred == 1) & (y_true == 0)).sum())
-        fn = int(((pred == 0) & (y_true == 1)).sum())
-        ev = -(fp * cost_fp + fn * cost_fn)
-        if ev > best_ec:
-            best_ec = ev
-            best_t = float(t)
 
     pred_best = (y_proba >= best_t).astype(int)
     return best_t, pred_best
@@ -165,6 +123,76 @@ def tune_k_for_min_recall(
     return 1.0, np.ones(n, dtype=int)
 
 
+def tune_k_for_min_cost(
+    y_true: np.ndarray,
+    y_proba: np.ndarray,
+    *,
+    cost_fn: float,
+    cost_fp: float,
+    cost_tp: float = 0.0,
+) -> tuple[float, np.ndarray]:
+    """
+    Find the number of stops to flag that minimises total intervention cost.
+
+    Stops are ranked by predicted failure probability (highest first).  The
+    function sweeps K from 1 to N, computing the total cost at every operating
+    point on the precision-recall curve:
+
+        cost(K) = FP(K) * cost_fp + FN(K) * cost_fn - TP(K) * cost_tp
+
+    The ``-TP*cost_tp`` term lets callers credit correctly caught failures
+    (e.g. a successful intervention saves money).  Ties are broken in favour
+    of the smaller K (fewer interventions).
+
+    Like :func:`tune_k_for_min_recall`, the result is expressed as a **rate**
+    so that the decision rule is robust to batches of different sizes — in
+    deployment recompute K as ``max(1, round(k_rate * N_today))``.
+
+    Parameters
+    ----------
+    y_true
+        Ground-truth binary labels (1 = failure).
+    y_proba
+        Predicted failure probabilities.
+    cost_fn
+        Cost of a missed failure (false negative).
+    cost_fp
+        Cost of a false alarm (false positive).
+    cost_tp
+        Benefit (credit) of a correctly caught failure (true positive).
+        Subtracted from the total cost.  Defaults to ``0.0``.
+
+    Returns
+    -------
+    k_rate : float
+        Fraction of stops to flag (``k* / n``).
+    pred : np.ndarray
+        Binary prediction array for the current batch.
+    """
+    y_true = np.asarray(y_true)
+    n = len(y_proba)
+    n_failures = int(y_true.sum())
+    sorted_idx = np.argsort(y_proba)[::-1]
+
+    best_cost = float("inf")
+    best_k = 1  # always flag at least one stop
+
+    tp = 0
+    for k in range(1, n + 1):
+        if y_true[sorted_idx[k - 1]] == 1:
+            tp += 1
+        fn = n_failures - tp
+        fp = k - tp
+        cost = fp * cost_fp + fn * cost_fn - tp * cost_tp
+        if cost < best_cost:          # strict < preserves smallest k on ties
+            best_cost = cost
+            best_k = k
+
+    pred = np.zeros(n, dtype=int)
+    pred[sorted_idx[:best_k]] = 1
+    return best_k / n, pred
+
+
 def select_threshold(
     y_true: np.ndarray,
     y_proba: np.ndarray,
@@ -183,32 +211,30 @@ def select_threshold(
     method
         One of:
 
-        - ``"min_recall"``     — maximise precision subject to a recall floor.
-          kwarg: ``min_recall_failure`` (float, default 0.15).
+        - ``"min_recall"``          — maximise precision subject to a recall
+          floor.  kwarg: ``min_recall_failure`` (float, default 0.15).
           Returns a **float** probability threshold.
-        - ``"expected_value"`` — minimise expected cost given FP/FN costs.
-          kwargs: ``cost_fn`` (float), ``cost_fp`` (float).
-          Returns a **float** probability threshold.
-        - ``"precision_at_k"`` — find the minimum number of stops to flag to
-          reach a recall floor (same kwarg: ``min_recall_failure``).
+        - ``"precision_at_k"``      — find the minimum number of stops to flag
+          to reach a recall floor (same kwarg: ``min_recall_failure``).
           Returns a **float** ``k_rate`` (fraction of batch to flag).
-          Downstream code must use top-K selection via
-          ``max(1, round(k_rate * N))``, not ``proba >= t``.
+        - ``"intervention_cost"``   — sweep every possible K, return the one
+          that minimises ``FP*cost_fp + FN*cost_fn - TP*cost_tp``.
+          kwargs: ``cost_fn`` (float), ``cost_fp`` (float), ``cost_tp`` (float, default 0).
+          Returns a **float** ``k_rate``.
 
     Returns
     -------
     tuple[float, np.ndarray]
         ``(decision, pred)`` where ``decision`` is a probability threshold for
-        ``"min_recall"``/``"expected_value"``, and a flag-rate (``k / n``) for
-        ``"precision_at_k"``.
+        ``"min_recall"``, and a ``k_rate`` for capacity-based methods.
     """
     if method == "min_recall":
         return tune_threshold_max_precision_failure(y_true, y_proba, **kwargs)
-    if method == "expected_value":
-        return tune_threshold_expected_value(y_true, y_proba, **kwargs)
     if method == "precision_at_k":
         return tune_k_for_min_recall(y_true, y_proba, **kwargs)
+    if method == "intervention_cost":
+        return tune_k_for_min_cost(y_true, y_proba, **kwargs)
     raise ValueError(
         f"Unknown threshold method {method!r}. "
-        "Choose from: 'min_recall', 'expected_value', 'precision_at_k'."
+        "Choose from: 'min_recall', 'precision_at_k', 'intervention_cost'."
     )

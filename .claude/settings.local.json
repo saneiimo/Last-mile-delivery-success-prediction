@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -m pytest tests/test_expected_value_model_selection.py -v)",
+      "Bash(python -m pytest tests/test_time_sensitivity_reference_injection.py -v)",
+      "Bash(python -c ':*)"
+    ]
+  }
+}

@@ -26,6 +26,8 @@ _features: list[str] | None = None
 # Stores the raw dict returned by run_decision (keeps the stops DataFrame intact
 # so /api/time-chart can do .iloc[stop_index])
 _last_decision: dict | None = None
+# Stores the last exploration subset (indexed 0..N-1 matching _stopIdx in the UI)
+_last_exploration_stops: pd.DataFrame | None = None
 
 
 def init_state(
@@ -129,6 +131,8 @@ def create_app():
         if _ui_frame is None or _filter_options is None:
             raise HTTPException(status_code=503, detail="Server not initialised.")
 
+        global _last_exploration_stops
+
         mask = _ui_frame["event_date"] == date
         if terminal != "Global":
             mask &= _ui_frame["terminal_id"].astype(str) == str(terminal)
@@ -149,6 +153,10 @@ def create_app():
 
         # MapView expects `actual` (0/1) for the failure ring toggle
         subset["actual"] = subset["y_true"]
+
+        # Store the full subset (with all feature columns) for exploration time-chart.
+        # Reset index so .iloc[stop_index] matches the _stopIdx tags in the UI.
+        _last_exploration_stops = subset.reset_index(drop=True)
 
         keep_cols = [
             "event_datetime",
@@ -279,6 +287,66 @@ def create_app():
                 implied_threshold=_last_decision["implied_threshold"],
                 decision_type=_last_decision["decision_type"],
                 decision_value=_last_decision["decision_value"],
+                start_time=START_TIME if START_TIME is not None else "08:00",
+                end_time=END_TIME if END_TIME is not None else "19:00",
+                normalization_stats=norm_stats,
+            )
+
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+        return Response(
+            content=json.dumps(chart, default=_safe_serialize),
+            media_type="application/json",
+        )
+
+    # ------------------------------------------------------------------
+    # POST /api/exploration-time-chart
+    # Uses the same first model and probabilities as the exploration map.
+    # ------------------------------------------------------------------
+    @app.post("/api/exploration-time-chart")
+    async def exploration_time_chart_endpoint(stop_index: int = Body(..., embed=True)):
+        if _last_exploration_stops is None:
+            raise HTTPException(
+                status_code=400,
+                detail="No exploration data loaded yet. Load a route first.",
+            )
+        if _model_store is None or _features is None or _filter_options is None:
+            raise HTTPException(status_code=503, detail="Server not initialised.")
+
+        stops_df: pd.DataFrame = _last_exploration_stops
+        if stop_index < 0 or stop_index >= len(stops_df):
+            raise HTTPException(
+                status_code=400,
+                detail=f"stop_index {stop_index} out of range (0–{len(stops_df)-1}).",
+            )
+
+        # Use the same model whose probabilities are shown on the exploration map.
+        model_names = _filter_options.get("model_names", [])
+        if not model_names:
+            raise HTTPException(status_code=500, detail="No models available.")
+        first_model_name = model_names[0]
+        model_data = _model_store["models"][first_model_name]
+        model = model_data["model"]
+        uses_filled = model_data.get("uses_filled", False)
+        norm_stats = (
+            _model_store["splits"].get("normalization_stats") if uses_filled else None
+        )
+
+        stop_row = stops_df.iloc[stop_index]
+
+        # For exploration we have no decision threshold — use 0.5 as a neutral line.
+        from src.visualization.ui_data import build_time_chart_data
+        from src.config.config import START_TIME, END_TIME
+
+        try:
+            chart = build_time_chart_data(
+                stop_row,
+                model,
+                _features,
+                implied_threshold=0.5,
+                decision_type="threshold",
+                decision_value=0.5,
                 start_time=START_TIME if START_TIME is not None else "08:00",
                 end_time=END_TIME if END_TIME is not None else "19:00",
                 normalization_stats=norm_stats,

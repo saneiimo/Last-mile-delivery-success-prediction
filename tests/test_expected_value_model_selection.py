@@ -1,10 +1,7 @@
-"""Tests for expected-value model selection in ``evaluate_models``.
+"""Tests for model selection in ``evaluate_models``.
 
-Notebook smoke (optional): after ``train_models`` and
-``select_thresholds(..., method=\"expected_value\", cost_fn=..., cost_fp=...)``,
-call ``evaluate_models`` and check ``results[\"selection_criterion\"] == \"val_total_cost\"``
-and that ``results[\"best_model\"]`` matches the smallest entry in
-``results[\"val_total_cost_by_model\"]``.
+Covers both ``selection_criterion="pr_auc"`` (default) and
+``selection_criterion="intervention_cost"`` (cost-based).
 """
 
 from __future__ import annotations
@@ -15,28 +12,26 @@ import pytest
 from src.modeling.model_pipeline import evaluate_models
 
 
-def _minimal_store_and_results_expected_value():
+def _minimal_store_and_threshold_results():
+    """Two models: HighCost predicts all-zero, LowCost gets perfect val predictions."""
     y_val = np.array([0, 0, 1, 1, 0], dtype=int)
     y_test = np.array([0, 1, 0], dtype=int)
-
-    val_pred_high = np.zeros(5, dtype=int)
-    val_pred_low = np.array([0, 0, 1, 1, 0], dtype=int)
 
     threshold_results = {
         "HighCost": {
             "threshold": 0.99,
             "k_rate": None,
-            "method": "expected_value",
-            "method_kwargs": {"cost_fn": 10.0, "cost_fp": 1.0},
-            "val_pred": val_pred_high,
+            "method": "min_recall",
+            "method_kwargs": {"min_recall_failure": 0.01},
+            "val_pred": np.zeros(5, dtype=int),
             "val_proba": np.zeros(5, dtype=float),
         },
         "LowCost": {
             "threshold": 0.5,
             "k_rate": None,
-            "method": "expected_value",
-            "method_kwargs": {"cost_fn": 10.0, "cost_fp": 1.0},
-            "val_pred": val_pred_low,
+            "method": "min_recall",
+            "method_kwargs": {"min_recall_failure": 0.01},
+            "val_pred": np.array([0, 0, 1, 1, 0], dtype=int),
             "val_proba": np.full(5, 0.5, dtype=float),
         },
     }
@@ -52,19 +47,26 @@ def _minimal_store_and_results_expected_value():
     return model_store, threshold_results
 
 
-def test_expected_value_selects_model_with_min_validation_cost():
-    model_store, threshold_results = _minimal_store_and_results_expected_value()
+def test_intervention_cost_selects_model_with_min_validation_cost():
+    model_store, threshold_results = _minimal_store_and_threshold_results()
     out = evaluate_models(
-        model_store, threshold_results, print_progress=False
+        model_store,
+        threshold_results,
+        selection_criterion="intervention_cost",
+        cost_fn=10.0,
+        cost_fp=1.0,
+        print_progress=False,
     )
-    assert out["selection_criterion"] == "val_total_cost"
+    assert out["selection_criterion"] == "intervention_cost"
     assert out["best_model"] == "LowCost"
-    assert out["val_total_cost_by_model"]["HighCost"] == pytest.approx(20.0)
-    assert out["val_total_cost_by_model"]["LowCost"] == pytest.approx(0.0)
+    # HighCost predicts all-zero → 2 FN × $10 = $20
+    assert out["val_cost_by_model"]["HighCost"] == pytest.approx(20.0)
+    # LowCost gets perfect val predictions → $0
+    assert out["val_cost_by_model"]["LowCost"] == pytest.approx(0.0)
 
 
-def test_expected_value_tie_breaker_lexicographic():
-    model_store, tr = _minimal_store_and_results_expected_value()
+def test_intervention_cost_tie_breaker_lexicographic():
+    model_store, tr = _minimal_store_and_threshold_results()
     tr["ZModel"] = {
         **tr["LowCost"],
         "val_pred": np.array([0, 0, 1, 1, 0], dtype=int),
@@ -77,12 +79,18 @@ def test_expected_value_tie_breaker_lexicographic():
     model_store["models"]["AModel"] = {"test_proba": np.array([0.5, 0.5, 0.5], dtype=float)}
     del tr["HighCost"]
     del tr["LowCost"]
-    out = evaluate_models(model_store, tr, print_progress=False)
+    out = evaluate_models(
+        model_store, tr,
+        selection_criterion="intervention_cost",
+        cost_fn=10.0, cost_fp=1.0,
+        print_progress=False,
+    )
     assert out["best_model"] == "AModel"
 
 
-def test_min_recall_uses_test_pr_auc_for_best_model():
-    y_val = np.array([0, 1], dtype=int)
+def test_pr_auc_selects_model_with_max_validation_pr_auc():
+    # 4-sample val set so PR-AUC can meaningfully differ between models.
+    y_val = np.array([0, 0, 1, 1], dtype=int)
     y_test = np.array([0, 1, 0, 1], dtype=int)
     threshold_results = {
         "LowPrAuc": {
@@ -90,16 +98,18 @@ def test_min_recall_uses_test_pr_auc_for_best_model():
             "k_rate": None,
             "method": "min_recall",
             "method_kwargs": {"min_recall_failure": 0.5},
-            "val_pred": np.array([0, 1], dtype=int),
-            "val_proba": np.array([0.2, 0.8], dtype=float),
+            # Probas rank a negative above a positive → low PR-AUC.
+            "val_pred": np.array([0, 1, 0, 1], dtype=int),
+            "val_proba": np.array([0.1, 0.9, 0.2, 0.3], dtype=float),
         },
         "HighPrAuc": {
             "threshold": 0.5,
             "k_rate": None,
             "method": "min_recall",
             "method_kwargs": {"min_recall_failure": 0.5},
-            "val_pred": np.array([0, 1], dtype=int),
-            "val_proba": np.array([0.1, 0.9], dtype=float),
+            # Probas rank both positives highest → high PR-AUC.
+            "val_pred": np.array([0, 0, 1, 1], dtype=int),
+            "val_proba": np.array([0.1, 0.2, 0.8, 0.9], dtype=float),
         },
     }
     model_store = {
@@ -115,20 +125,17 @@ def test_min_recall_uses_test_pr_auc_for_best_model():
         },
     }
     out = evaluate_models(model_store, threshold_results, print_progress=False)
-    assert out["selection_criterion"] == "test_pr_auc"
-    assert out["val_total_cost_by_model"] is None
+    assert out["selection_criterion"] == "pr_auc"
+    assert out["val_cost_by_model"] is None
     assert out["best_model"] == "HighPrAuc"
 
 
-def test_expected_value_missing_cost_raises():
-    model_store, tr = _minimal_store_and_results_expected_value()
-    tr["LowCost"]["method_kwargs"] = {}
-    with pytest.raises(ValueError, match="cost_fn"):
-        evaluate_models(model_store, tr, print_progress=False)
-
-
-def test_heterogeneous_methods_raises():
-    model_store, tr = _minimal_store_and_results_expected_value()
-    tr["LowCost"]["method"] = "min_recall"
-    with pytest.raises(ValueError, match="homogeneous"):
-        evaluate_models(model_store, tr, print_progress=False)
+def test_intervention_cost_without_costs_raises():
+    """selection_criterion='intervention_cost' without cost params should fail."""
+    model_store, tr = _minimal_store_and_threshold_results()
+    with pytest.raises((ValueError, KeyError)):
+        evaluate_models(
+            model_store, tr,
+            selection_criterion="intervention_cost",
+            print_progress=False,
+        )

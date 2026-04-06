@@ -18,10 +18,7 @@ import numpy as np
 import pandas as pd
 
 from src.config.paths import MODEL_CACHE_DIR
-from src.modeling.metrics import (
-    evaluate_binary_classification,
-    total_intervention_cost,
-)
+from src.modeling.metrics import evaluate_binary_classification
 from src.modeling.model_cache import (
     build_cache_signature,
     load_cached_model,
@@ -202,28 +199,28 @@ def select_thresholds(
     **kwargs,
 ) -> dict[str, dict]:
     """
-    Select the optimal threshold for each model using the given method.
+    Select the optimal threshold / K for each model using the given method.
 
     This is the **cheap** Stage 2.  Re-run it instantly whenever the user
-    changes cost inputs, K, or the minimum recall requirement — no retraining.
+    changes parameters — no retraining.
 
     Parameters
     ----------
     model_store
         Output of ``train_models``.
     method
-        Threshold selection strategy:
+        Threshold selection strategy (all evaluated on **validation** data):
 
-        - ``"min_recall"``     — maximise precision subject to a recall floor.
-          kwarg: ``min_recall_failure`` (float, default 0.15).
-          Stores a float ``threshold`` in the result.
-        - ``"expected_value"`` — minimise total expected cost.
+        - ``"min_recall"``          — maximise precision subject to a recall
+          floor.  kwarg: ``min_recall_failure`` (float, default 0.15).
+          Stores a float ``threshold``; downstream uses ``proba >= t``.
+        - ``"precision_at_k"``      — minimum stops to flag to reach a recall
+          floor.  kwarg: ``min_recall_failure`` (float, default 0.15).
+          Stores a float ``k_rate``; downstream uses top-K selection.
+        - ``"intervention_cost"``   — sweep every K on the validation set,
+          pick the K that minimises ``FP*cost_fp + FN*cost_fn``.
           kwargs: ``cost_fn`` (float), ``cost_fp`` (float).
-          Stores a float ``threshold`` in the result.
-        - ``"precision_at_k"`` — find the minimum number of stops to flag to
-          reach the recall floor (kwarg: ``min_recall_failure``).
-          Stores an int ``k`` in the result; downstream prediction uses top-K
-          selection, not a probability cut-off.
+          Stores a float ``k_rate``; downstream uses top-K selection.
     print_progress
         Print the selected threshold/K per model.
     **kwargs
@@ -234,30 +231,23 @@ def select_thresholds(
     dict[str, dict]
         Per-model result with keys:
 
-        - ``threshold`` : float or ``None`` (``None`` for ``"precision_at_k"``).
-        - ``k_rate``    : float or ``None`` — fraction of stops to flag, returned
-          directly by ``tune_k_for_min_recall``.  Use in deployment as
-          ``max(1, round(k_rate * N_today))``.  ``None`` for probability-based
+        - ``threshold``  : float probability cut-off, or ``None`` for K-based
           methods.
-        - ``method``    : str — the method used (carried for ``evaluate_models``).
-        - ``method_kwargs`` : dict — shallow copy of kwargs passed to this call
-          (needed for expected-value model selection).
-        - ``val_metrics``, ``val_pred``, ``val_proba``.
+        - ``k_rate``     : float fraction of stops to flag, or ``None`` for
+          probability-based methods.  Use in deployment as
+          ``max(1, round(k_rate * N_today))``.
+        - ``method``     : str — the method used.
+        - ``val_pred``, ``val_proba``.
     """
+    _K_METHODS = {"precision_at_k", "intervention_cost"}
     y_val = np.asarray(model_store["splits"]["y_val"])
     results: dict[str, dict] = {}
-    method_kwargs_snapshot: dict[str, object] = dict(kwargs)
 
     for model_name, model_data in model_store["models"].items():
         val_proba = model_data["val_proba"]
         threshold_or_k, val_pred = select_threshold(y_val, val_proba, method, **kwargs)
 
-        val_name = f"{model_name} (val, {method})"
-        val_metrics = evaluate_binary_classification(
-            val_name, y_val, val_pred, val_proba, verbose=False
-        )
-
-        if method == "precision_at_k":
+        if method in _K_METHODS:
             k_rate: float | None = float(threshold_or_k)
             threshold: float | None = None
         else:
@@ -265,8 +255,12 @@ def select_thresholds(
             threshold = float(threshold_or_k)
 
         if print_progress:
-            prec = val_metrics["precision_1"]
-            rec = val_metrics["recall_1"]
+            val_metrics_tmp = evaluate_binary_classification(
+                f"{model_name} (val, {method})", y_val, val_pred, val_proba,
+                verbose=False,
+            )
+            prec = val_metrics_tmp["precision_1"]
+            rec = val_metrics_tmp["recall_1"]
             if k_rate is not None:
                 k_abs = max(1, round(k_rate * len(val_proba)))
                 print(
@@ -283,8 +277,6 @@ def select_thresholds(
             "threshold": threshold,
             "k_rate": k_rate,
             "method": method,
-            "method_kwargs": dict(method_kwargs_snapshot),
-            "val_metrics": val_metrics,
             "val_pred": val_pred,
             "val_proba": val_proba,
         }
@@ -324,10 +316,15 @@ def evaluate_models(
     model_store: ModelStore,
     threshold_results: dict[str, dict],
     *,
+    selection_criterion: str = "pr_auc",
+    cost_fn: float | None = None,
+    cost_fp: float | None = None,
+    cost_tp: float = 0.0,
     print_progress: bool = True,
 ) -> dict[str, object]:
     """
-    Evaluate each model on the held-out test set using its selected threshold.
+    Evaluate each model on the held-out test set using its selected threshold,
+    and choose the best model using **validation-set** metrics.
 
     This is the **cheap** Stage 3.  It uses only cached probabilities — no
     model inference, no data loading.
@@ -338,6 +335,19 @@ def evaluate_models(
         Output of ``train_models``.
     threshold_results
         Output of ``select_thresholds``.
+    selection_criterion
+        How to pick the best model (always using **validation** data):
+
+        - ``"pr_auc"`` (default) — highest validation PR-AUC.  This is
+          threshold-agnostic and does not need cost parameters.
+        - ``"intervention_cost"`` — lowest validation intervention cost
+          (``FP*cost_fp + FN*cost_fn - TP*cost_tp``).  Requires *cost_fn* and *cost_fp*.
+    cost_fn
+        Cost of a missed failure (false negative).  Required when
+        ``selection_criterion="intervention_cost"``.
+    cost_fp
+        Cost of a false alarm (false positive).  Required when
+        ``selection_criterion="intervention_cost"``.
     print_progress
         Print per-model test metrics and the best-model recommendation.
 
@@ -345,13 +355,11 @@ def evaluate_models(
     -------
     dict with keys:
 
-    - ``best_model``         : name of the recommended model.  When
-      ``threshold_results[*]["method"] == "expected_value"``, chosen by **minimum**
-      validation ``FP*cost_fp + FN*cost_fn`` at each model's tuned threshold.
-      Otherwise chosen by **highest test PR-AUC**.
-    - ``selection_criterion`` : ``"val_total_cost"`` or ``"test_pr_auc"``.
-    - ``val_total_cost_by_model`` : dict ``model_name -> cost`` when criterion is
-      ``val_total_cost``; otherwise ``None``.
+    - ``best_model``         : name of the recommended model (selected on
+      **validation** data — test data is never used for selection).
+    - ``selection_criterion`` : ``"pr_auc"`` or ``"intervention_cost"``.
+    - ``val_cost_by_model``  : dict ``model_name -> cost`` when criterion is
+      ``intervention_cost``; otherwise ``None``.
     - ``best_threshold``     : float threshold for the best model, or ``None``
       if ``"precision_at_k"`` was used.
     - ``best_k_rate``        : float fraction of stops to flag for the best model,
@@ -359,8 +367,26 @@ def evaluate_models(
     - ``val_summary`` / ``test_summary`` / ``val_metrics`` / ``test_metrics`` /
       ``outputs`` / ``label_col``.
     """
+    if selection_criterion not in ("pr_auc", "intervention_cost"):
+        raise ValueError(
+            f"Unknown selection_criterion {selection_criterion!r}. "
+            "Choose from: 'pr_auc', 'intervention_cost'."
+        )
+    if selection_criterion == "intervention_cost":
+        if cost_fn is None or cost_fp is None:
+            raise ValueError(
+                "Both cost_fn and cost_fp are required when "
+                "selection_criterion='intervention_cost'."
+            )
+
     y_val = np.asarray(model_store["splits"]["y_val"])
     y_test = np.asarray(model_store["splits"]["y_test"])
+
+    # Pass costs through to evaluate_binary_classification so the metric dicts
+    # include intervention_cost when the user provides cost parameters.
+    cost_kwargs: dict[str, float] = {}
+    if cost_fn is not None and cost_fp is not None:
+        cost_kwargs = {"cost_fn": cost_fn, "cost_fp": cost_fp, "cost_tp": cost_tp}
 
     if print_progress:
         print("\n--- Test evaluation (using selected thresholds) ---")
@@ -384,12 +410,14 @@ def evaluate_models(
 
         val_name = f"{model_name} (val)"
         val_metrics[val_name] = evaluate_binary_classification(
-            val_name, y_val, val_pred, val_proba, verbose=False
+            val_name, y_val, val_pred, val_proba, verbose=False,
+            **cost_kwargs,
         )
 
         test_name = f"{model_name} (test)"
         test_metrics[test_name] = evaluate_binary_classification(
-            test_name, y_test, test_pred, test_proba, verbose=print_progress
+            test_name, y_test, test_pred, test_proba, verbose=print_progress,
+            **cost_kwargs,
         )
 
         outputs[model_name] = {
@@ -404,66 +432,49 @@ def evaluate_models(
     val_summary = pd.DataFrame(val_metrics).T
     test_summary = pd.DataFrame(test_metrics).T
 
-    first = next(iter(threshold_results.values()))
-    method = first["method"]
-    methods = {d["method"] for d in threshold_results.values()}
-    if len(methods) > 1:
-        raise ValueError(
-            "evaluate_models expects a homogeneous ``threshold_results`` (one ``method`` "
-            f"for all models); got {methods!r}."
-        )
+    # ---- Model selection — ALWAYS on validation data ----
+    val_cost_by_model: dict[str, float] | None = None
 
-    val_total_cost_by_model: dict[str, float] | None = None
-    if method == "expected_value":
-        val_total_cost_by_model = {}
-        for model_name, t_data in threshold_results.items():
-            mk = t_data.get("method_kwargs") or {}
-            cost_fn = mk.get("cost_fn")
-            cost_fp = mk.get("cost_fp")
-            if cost_fn is None or cost_fp is None:
-                raise ValueError(
-                    "expected_value model selection requires ``cost_fn`` and ``cost_fp`` "
-                    "in each threshold result's ``method_kwargs`` (pass them to "
-                    "``select_thresholds``)."
-                )
-            val_total_cost_by_model[model_name] = total_intervention_cost(
-                y_val,
-                t_data["val_pred"],
-                cost_fn=float(cost_fn),
-                cost_fp=float(cost_fp),
-            )
+    if selection_criterion == "intervention_cost":
+        val_cost_by_model = {
+            model_name: val_metrics[f"{model_name} (val)"]["intervention_cost"]
+            for model_name in threshold_results
+        }
         best_model = min(
-            val_total_cost_by_model,
-            key=lambda n: (val_total_cost_by_model[n], n),
+            val_cost_by_model,
+            key=lambda n: (val_cost_by_model[n], n),
         )
-        selection_criterion = "val_total_cost"
     else:
-        best_key = max(test_metrics, key=lambda m: test_metrics[m].get("pr_auc", 0))
-        best_model = best_key.removesuffix(" (test)")
-        selection_criterion = "test_pr_auc"
+        # pr_auc — select by highest validation PR-AUC
+        best_model = max(
+            threshold_results,
+            key=lambda n: val_metrics[f"{n} (val)"].get("pr_auc", 0),
+        )
 
     best_threshold = threshold_results[best_model]["threshold"]
     best_k_rate = threshold_results[best_model].get("k_rate")
 
     if print_progress:
+        cols = ["precision_1", "recall_1", "f1_1", "pr_auc"]
+        if "intervention_cost" in next(iter(val_metrics.values())):
+            cols = cols + ["intervention_cost"]
         print("\nValidation summary:")
-        print(val_summary[["precision_1", "recall_1", "f1_1", "pr_auc"]].to_string())
+        print(val_summary[cols].to_string())
         print("\nTest summary:")
-        print(test_summary[["precision_1", "recall_1", "f1_1", "pr_auc"]].to_string())
-        if method == "expected_value" and val_total_cost_by_model is not None:
-            print(f"\nValidation intervention cost by model: {val_total_cost_by_model}")
+        print(test_summary[cols].to_string())
+        if selection_criterion == "intervention_cost" and val_cost_by_model is not None:
             print(
-                f"\nBest model (by min validation cost): {best_model}  "
-                f"(cost={val_total_cost_by_model[best_model]:.4f})"
+                f"\nBest model (by min validation intervention cost): {best_model}  "
+                f"(cost={val_cost_by_model[best_model]:.4f})"
             )
         elif best_k_rate is not None:
             print(
-                f"\nBest model (by test PR-AUC): {best_model}  "
+                f"\nBest model (by validation PR-AUC): {best_model}  "
                 f"(flag top {best_k_rate:.2%} of stops)"
             )
         else:
             print(
-                f"\nBest model (by test PR-AUC): {best_model}  "
+                f"\nBest model (by validation PR-AUC): {best_model}  "
                 f"(threshold={best_threshold:.4f})"
             )
 
@@ -471,7 +482,7 @@ def evaluate_models(
         "label_col": model_store["label_col"],
         "best_model": best_model,
         "selection_criterion": selection_criterion,
-        "val_total_cost_by_model": val_total_cost_by_model,
+        "val_cost_by_model": val_cost_by_model,
         "best_threshold": best_threshold,
         "best_k_rate": best_k_rate,
         "outputs": outputs,
@@ -493,10 +504,11 @@ def run_baseline_models(
     split_frames: dict[str, object] | None = None,
     features: list[str],
     label: str | list[str] | tuple[str, ...],
-    threshold_method: str = "min_recall",
+    selection_criterion: str = "pr_auc",
     min_recall_failure: float = 0.01,
     cost_fn: float | None = None,
     cost_fp: float | None = None,
+    cost_tp: float = 0.0,
     use_mild_weights: bool = False,
     random_state: int = 42,
     delivery_labels: list[str],
@@ -512,33 +524,42 @@ def run_baseline_models(
     model_cache_dir: str | Path = MODEL_CACHE_DIR,
 ) -> dict[str, object]:
     """
-    Backward-compatible one-shot wrapper: runs all three stages in sequence.
+    One-shot wrapper: runs all three stages in sequence.
 
-    Parameters
-    ----------
-    threshold_method
-        Threshold selection strategy passed to ``select_thresholds``.
-        One of ``"min_recall"``, ``"expected_value"``, ``"precision_at_k"``.
-        Defaults to ``"min_recall"``.
-    min_recall_failure
-        Recall floor for ``"min_recall"`` and ``"precision_at_k"`` methods.
-    cost_fn
-        Cost of a missed failure (false negative). Required for ``"expected_value"``.
-    cost_fp
-        Cost of a false alarm (false positive). Required for ``"expected_value"``.
+    The threshold tuning method is derived from ``selection_criterion``:
+
+    - ``"pr_auc"``             → ``precision_at_k`` threshold tuning.
+      kwarg: ``min_recall_failure`` — recall floor.
+    - ``"intervention_cost"``  → cost-sweep threshold tuning (sweeps every
+      possible K on validation data, picks the one minimising
+      ``FP*cost_fp + FN*cost_fn``).
+      kwargs: ``cost_fn``, ``cost_fp`` — both required.
 
     For interactive or frontend use-cases, call the three stages separately:
     ``train_models`` → ``select_thresholds`` → ``evaluate_models``.
     """
-    if threshold_method == "expected_value":
+    if selection_criterion not in ("pr_auc", "intervention_cost"):
+        raise ValueError(
+            f"Unknown selection_criterion {selection_criterion!r}. "
+            "Choose from: 'pr_auc', 'intervention_cost'."
+        )
+    if selection_criterion == "intervention_cost":
         if cost_fn is None or cost_fp is None:
             raise ValueError(
                 "Provide both `cost_fn` and `cost_fp` when using "
-                "threshold_method='expected_value'."
+                "selection_criterion='intervention_cost'."
             )
-        threshold_kwargs: dict[str, object] = {"cost_fn": cost_fn, "cost_fp": cost_fp}
-    else:
-        threshold_kwargs = {"min_recall_failure": min_recall_failure}
+
+    # Threshold method is fully determined by the selection criterion.
+    threshold_method = (
+        "intervention_cost" if selection_criterion == "intervention_cost"
+        else "precision_at_k"
+    )
+    thresh_kwargs: dict[str, object] = (
+        {"cost_fn": cost_fn, "cost_fp": cost_fp, "cost_tp": cost_tp}
+        if selection_criterion == "intervention_cost"
+        else {"min_recall_failure": min_recall_failure}
+    )
 
     model_store = train_models(
         df=df,
@@ -562,11 +583,17 @@ def run_baseline_models(
         model_store,
         method=threshold_method,
         print_progress=print_progress_thresh,
-        **threshold_kwargs,
+        **thresh_kwargs,
     )
 
     results = evaluate_models(
-        model_store, threshold_results, print_progress=print_progress_eval
+        model_store,
+        threshold_results,
+        selection_criterion=selection_criterion,
+        cost_fn=cost_fn,
+        cost_fp=cost_fp,
+        cost_tp=cost_tp,
+        print_progress=print_progress_eval,
     )
 
     # Merge extra keys expected by existing callers.
@@ -716,9 +743,13 @@ def _resolve_label_col(label: str | list[str] | tuple[str, ...]) -> str:
 #       model_store, method="min_recall", min_recall_failure=0.40
 #   )
 #
-#   # Option B: user enters cost estimates ($80 per missed failure, $5 per false alarm)
+#   # Option B: select model by lowest intervention cost
 #   thresholds = select_thresholds(
-#       model_store, method="expected_value", cost_fn=80.0, cost_fp=5.0
+#       model_store, method="min_recall", min_recall_failure=0.40
+#   )
+#   results = evaluate_models(
+#       model_store, thresholds,
+#       selection_criterion="intervention_cost", cost_fn=80.0, cost_fp=5.0
 #   )
 #
 #   # Option C: "how many stops do I need to flag to catch ≥40% of failures?"
@@ -743,9 +774,9 @@ def _resolve_label_col(label: str | list[str] | tuple[str, ...]) -> str:
 #   # Default (min_recall):
 #   results = run_baseline_models(df=df, features=..., label=..., ...)
 #
-#   # Expected value:
+#   # Cost-based model selection:
 #   results = run_baseline_models(
-#       ..., threshold_method="expected_value", cost_fn=80.0, cost_fp=5.0
+#       ..., selection_criterion="intervention_cost", cost_fn=80.0, cost_fp=5.0
 #   )
 #
 #   # Precision@K (minimum stops to flag for ≥40% recall):

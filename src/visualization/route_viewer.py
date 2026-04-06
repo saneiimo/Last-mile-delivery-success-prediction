@@ -188,6 +188,9 @@ body {
 @keyframes tw { from { max-width: 0; } to { max-width: 100%; } }
 @keyframes blink { 0%, 100% { border-right-color: currentColor; } 50% { border-right-color: transparent; } }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes doorLeft  { from { transform: translateX(0); } to { transform: translateX(-105%); } }
+@keyframes doorRight { from { transform: translateX(0); } to { transform: translateX( 105%); } }
+@keyframes revealIn  { from { opacity: 0; transform: scaleY(0.88); } to { opacity: 1; transform: scaleY(1); } }
 
 .tw-line {
   overflow: hidden;
@@ -221,6 +224,78 @@ body {
 .onboarding-subtitle.visible {
   animation: fadeIn 0.8s ease forwards;
 }
+
+/* ---- product-demo banner + split doors ---- */
+.ob-banner-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ob-banner {
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  background: #ffffff;
+  border: 2px solid #e2e8f0;
+  padding: 40px 80px;
+  min-width: 480px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: padding 0.6s cubic-bezier(.4,0,.2,1),
+              min-height 0.6s cubic-bezier(.4,0,.2,1),
+              box-shadow 0.6s ease;
+  box-shadow: 0 4px 32px rgba(26,26,46,0.08);
+  min-height: 116px;
+}
+.ob-banner.split-open {
+  padding: 52px 80px 56px;
+  min-height: 280px;
+  box-shadow: 0 12px 48px rgba(26,26,46,0.14);
+}
+.ob-title-text {
+  font-size: 5rem;
+  font-weight: 400;
+  color: #1a1a2e;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  position: relative;
+  z-index: 4;
+  transition: opacity 0.25s ease;
+}
+.ob-banner.split-open .ob-title-text { opacity: 0; pointer-events: none; }
+.ob-door {
+  position: absolute;
+  top: 0; bottom: 0;
+  width: 50%;
+  background: #ffffff;
+  z-index: 3;
+  will-change: transform;
+}
+.ob-door-left  { left: 0;  border-radius: 20px 0 0 20px; }
+.ob-door-right { right: 0; border-radius: 0 20px 20px 0; }
+.ob-door-left.slide  { animation: doorLeft  0.7s cubic-bezier(.4,0,.2,1) forwards; }
+.ob-door-right.slide { animation: doorRight 0.7s cubic-bezier(.4,0,.2,1) forwards; }
+.ob-inner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+  padding: 32px 48px;
+}
+.ob-inner.visible {
+  animation: revealIn 0.5s ease 0.35s forwards;
+  pointer-events: auto;
+}
+.ob-inner-row { text-align: center; line-height: 1.35; }
+.ob-inner-row-1 { font-size: 2.2rem; font-weight: 400; color: #1a1a2e; margin-bottom: 14px; letter-spacing: 0.01em; }
+.ob-inner-row-2 { font-size: 1.4rem; font-weight: 300; color: #475569; letter-spacing: 0.04em; }
 
 /* ---- onboarding overlay ---- */
 .onboarding {
@@ -852,47 +927,76 @@ function buildTooltip(stop) {
 
 function Onboarding({ onProceed }) {
   const [fading, setFading] = useState(false);
-  const [phase, setPhase] = useState(0); // 0=idle, 1=line1, 2=line2, 3=line3, 4=all done
+  // phases: 0=idle 1=typing"Product Demo" 2=done typing 3=banner grows 4=doors slide 5=inner typing 6=inner done
+  const [phase, setPhase] = useState(0);
+  const [innerPhase, setInnerPhase] = useState(0); // 0=idle 1=line1 2=line2 3=done
   const timersRef = useRef([]);
 
+  const push = (fn, ms) => { const id = setTimeout(fn, ms); timersRef.current.push(id); };
+
   useEffect(() => {
-    const t = timersRef.current;
-    t.push(setTimeout(() => setPhase(1), 100));
-    t.push(setTimeout(() => setPhase(2), 3400));
-    t.push(setTimeout(() => setPhase(3), 7200));
-    t.push(setTimeout(() => setPhase(4), 9700));
-    return () => t.forEach(clearTimeout);
+    // "Product Demo" starts typing at 100ms, done at ~3100ms
+    push(() => setPhase(1), 100);
+    push(() => setPhase(2), 3200);
+    // brief pause, then card grows
+    push(() => setPhase(3), 3600);
+    // doors start sliding
+    push(() => setPhase(4), 3900);
+    // inner text begins typing after doors open (~700ms animation)
+    push(() => { setPhase(5); setInnerPhase(1); }, 4700);
+    // line 2 inner text
+    push(() => setInnerPhase(2), 6400);
+    // all done
+    push(() => { setPhase(6); setInnerPhase(3); }, 8000);
+    return () => timersRef.current.forEach(clearTimeout);
   }, []);
 
+  const skipToEnd = () => {
+    timersRef.current.forEach(clearTimeout);
+    setPhase(6);
+    setInnerPhase(3);
+  };
+
   const handleClick = () => {
-    if (phase >= 4) {
-      // Already done — proceed
-      setFading(true); setTimeout(onProceed, 450);
+    if (phase >= 6) {
+      setFading(true);
+      setTimeout(onProceed, 450);
     } else {
-      // Skip to finished state
-      timersRef.current.forEach(clearTimeout);
-      setPhase(4);
+      skipToEnd();
     }
   };
 
-  const cls = (line) => {
-    if (phase > line) return 'tw-line done';
-    if (phase === line) return 'tw-line active';
+  const titleCls = phase === 1 ? 'tw-line active' : phase >= 2 ? 'tw-line done' : 'tw-line';
+
+  const innerCls = (line) => {
+    if (innerPhase > line) return 'tw-line done';
+    if (innerPhase === line) return 'tw-line active';
     return 'tw-line';
   };
 
   return (
     <div className={'onboarding' + (fading ? ' fade-out' : '')} onClick={handleClick}>
-      <div className="tw-row tw-row-1">
-        <span className={cls(1)} style={{ '--tw-dur':'3s', '--tw-steps':12 }}>Product Demo</span>
+      <div className="ob-banner-wrap">
+        <div className={'ob-banner' + (phase >= 3 ? ' split-open' : '')}>
+          {/* title text — fades out when doors open */}
+          <span className={'ob-title-text'}>
+            <span className={titleCls} style={{ '--tw-dur':'3s', '--tw-steps':12 }}>Product Demo</span>
+          </span>
+          {/* door halves — slide apart at phase 4 */}
+          <div className={'ob-door ob-door-left'  + (phase >= 4 ? ' slide' : '')} />
+          <div className={'ob-door ob-door-right' + (phase >= 4 ? ' slide' : '')} />
+          {/* inner reveal panel */}
+          <div className={'ob-inner' + (phase >= 5 ? ' visible' : '')}>
+            <div className="ob-inner-row ob-inner-row-1">
+              <span className={innerCls(1)} style={{ '--tw-dur':'1.6s', '--tw-steps':38 }}>Purolator Delivery Failure Prediction</span>
+            </div>
+            <div className="ob-inner-row ob-inner-row-2">
+              <span className={innerCls(2)} style={{ '--tw-dur':'1.2s', '--tw-steps':16 }}>By: Mostafa Saneii</span>
+            </div>
+          </div>
+        </div>
       </div>
-      <div className="tw-row tw-row-2">
-        <span className={cls(2)} style={{ '--tw-dur':'3.5s', '--tw-steps':38 }}>Purolator Delivery Failure Prediction</span>
-      </div>
-      <div className="tw-row tw-row-3">
-        <span className={cls(3)} style={{ '--tw-dur':'2.2s', '--tw-steps':19 }}>By: Mostafa Saneii</span>
-      </div>
-      <p className={'onboarding-subtitle' + (phase >= 4 ? ' visible' : '')}>Click anywhere to proceed</p>
+      <p className={'onboarding-subtitle' + (phase >= 6 ? ' visible' : '')}>Click anywhere to proceed</p>
     </div>
   );
 }
@@ -1022,9 +1126,9 @@ function RouteSelector({ routes, stopCounts, onConfirm }) {
 
 function LeftPane({
   step, mode, selectedDate, selectedTerminal, selectedRoutes,
-  stopCounts, showActual, showLines,
+  stopCounts, showActual, showLines, showGradient,
   intvTerminal, intvMethod, intvKwargs, intvRunning, filterOptions,
-  onToggleActual, onToggleLines,
+  onToggleActual, onToggleLines, onToggleGradient,
   onDateClick, onModeClick, onExplTerminalClick, onIntvTerminalClick, onIntvMethodClick,
   onRoutesClick, onKwargsUpdate, onNewSelection
 }) {
@@ -1043,7 +1147,7 @@ function LeftPane({
 
   const modeLabel = mode === 'exploration' ? 'Exploration' : mode === 'intervention' ? 'Intervention' : null;
   const criteriaLabel = intvMethod && filterOptions?.decision_criteria?.[intvMethod]?.label
-    ? filterOptions.decision_criteria[intvMethod].label.split(' (')[0]
+    ? filterOptions.decision_criteria[intvMethod].label
     : intvMethod;
 
   return (
@@ -1225,7 +1329,7 @@ function LeftPane({
           <div className="route-chips">
             {selectedRoutes.map(r => (
               <div key={r} className="route-chip">
-                {r}<span className="route-chip-count">({stopCounts[r] || '?'} stops)</span>
+                {r}<span className="route-chip-count">({stopCounts[r] || '?'} packages)</span>
               </div>
             ))}
           </div>
@@ -1246,6 +1350,12 @@ function LeftPane({
               <div className="toggle-knob"></div>
             </div>
           </div>
+          <div className="toggle-row">
+            <span className="toggle-label">Show probabilities</span>
+            <div className={'toggle-switch' + (showGradient ? ' on' : '')} onClick={onToggleGradient}>
+              <div className="toggle-knob"></div>
+            </div>
+          </div>
           <button className="btn-new-selection" onClick={onNewSelection}>
             &#8635; New Selection
           </button>
@@ -1257,11 +1367,24 @@ function LeftPane({
 
 /* ========== MapView (Exploration) ========== */
 
-function MapView({ data, showActual, showLines }) {
+function MapView({ data, showActual, showLines, showGradient, selectedStop, onStopHover, onStopInfo, onStopChart }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const layerRef = useRef(null);
   const [routeColors, setRouteColors] = useState({});
+  const onStopHoverRef = useRef(onStopHover);
+  const onStopInfoRef  = useRef(onStopInfo);
+  const onStopChartRef = useRef(onStopChart);
+  useEffect(() => { onStopHoverRef.current = onStopHover; }, [onStopHover]);
+  useEffect(() => { onStopInfoRef.current  = onStopInfo;  }, [onStopInfo]);
+  useEffect(() => { onStopChartRef.current = onStopChart; }, [onStopChart]);
+
+  useEffect(() => {
+    if (!containerRef.current) return;
+    const ro = new ResizeObserver(() => { if (mapRef.current) mapRef.current.invalidateSize(); });
+    ro.observe(containerRef.current);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     if (mapRef.current) return;
@@ -1301,17 +1424,72 @@ function MapView({ data, showActual, showLines }) {
       }
 
       stops.forEach(stop => {
+        if (stop.gps_latitude == null || stop.gps_longitude == null) return;
         const isFail = stop.actual === 1;
-        L.circleMarker([stop.gps_latitude, stop.gps_longitude], {
-          radius: 7,
-          fillColor: probToColor(stop.prob),
-          color: (showActual && isFail) ? '#dc2626' : '#ffffff',
-          weight: (showActual && isFail) ? 3.5 : 2,
+        const isHighlighted = selectedStop && (stop === selectedStop || stop._stopIdx === selectedStop._stopIdx);
+        const coord = [stop.gps_latitude, stop.gps_longitude];
+
+        const hoverHtml = buildTooltip(stop)
+          + '<div style="display:flex;gap:6px;margin-top:6px;border-top:1px solid #e5e7eb;padding-top:5px;justify-content:center;">'
+          + '<div class="stop-popup-btn" data-action="info" style="cursor:pointer;color:#94a3b8;display:flex;align-items:center;gap:3px;font-size:10px;font-weight:500;" title="Details">'
+          + '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>'
+          + '<span>Info</span></div>'
+          + '<div class="stop-popup-btn" data-action="chart" style="cursor:pointer;color:#94a3b8;display:flex;align-items:center;gap:3px;font-size:10px;font-weight:500;" title="Time chart">'
+          + '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><polyline points="7 14 11 10 14 13 17 8"/></svg>'
+          + '<span>Chart</span></div>'
+          + '</div>';
+
+        const marker = L.circleMarker(coord, {
+          radius: isHighlighted ? 9 : 7,
+          fillColor: showGradient ? probToColor(stop.prob) : (isFail && showActual ? '#dc2626' : '#006B3C'),
+          color: isHighlighted ? '#0ea5e9' : ((showActual && isFail) ? '#dc2626' : '#ffffff'),
+          weight: isHighlighted ? 3 : ((showActual && isFail) ? 3.5 : 2),
           opacity: 1,
           fillOpacity: 0.85,
         })
-        .bindTooltip(buildTooltip(stop), { direction: 'top', offset: [0, -8] })
+        .bindPopup(hoverHtml, { className: 'stop-hover-tooltip', closeButton: false, offset: [0, -6], autoPan: false })
         .addTo(lg);
+
+        let closeTimer = null;
+        const cancelClose = () => { if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; } };
+        const scheduleClose = () => { cancelClose(); closeTimer = setTimeout(() => marker.closePopup(), 300); };
+
+        marker.on('mouseover', () => {
+          cancelClose(); marker.openPopup();
+          if (onStopHoverRef.current) onStopHoverRef.current(stop);
+        });
+        marker.on('mouseout', () => {
+          scheduleClose();
+          if (onStopHoverRef.current) onStopHoverRef.current(null);
+        });
+        marker.on('popupopen', () => {
+          setTimeout(() => {
+            const el = marker.getPopup() && marker.getPopup().getElement();
+            if (!el) return;
+            el.addEventListener('mouseenter', cancelClose);
+            el.addEventListener('mouseleave', scheduleClose);
+            el.querySelectorAll('.stop-popup-btn').forEach(btn => {
+              btn.onmouseenter = () => { btn.style.color = '#3b82f6'; };
+              btn.onmouseleave = () => { btn.style.color = '#94a3b8'; };
+              btn.onclick = (e) => {
+                e.stopPropagation();
+                const action = btn.getAttribute('data-action');
+                if (action === 'info'  && onStopInfoRef.current)  onStopInfoRef.current(stop);
+                if (action === 'chart' && onStopChartRef.current) onStopChartRef.current(stop);
+                marker.closePopup();
+              };
+            });
+          }, 30);
+        });
+
+        if (isHighlighted) {
+          const pulseIcon = L.divIcon({
+            className: '',
+            html: '<div class="intv-pulse-ring"></div>',
+            iconSize: [18, 18], iconAnchor: [9, 9],
+          });
+          L.marker(coord, { icon: pulseIcon, interactive: false, zIndexOffset: -10 }).addTo(lg);
+        }
       });
     });
 
@@ -1319,20 +1497,22 @@ function MapView({ data, showActual, showLines }) {
       mapRef.current.fitBounds(L.latLngBounds(allCoords), { padding: [40, 40] });
     }
     setTimeout(() => { if (mapRef.current) mapRef.current.invalidateSize(); }, 200);
-  }, [data, showActual, showLines]);
+  }, [data, showActual, showLines, showGradient, selectedStop]);
 
   const routeIds = Object.keys(routeColors).sort();
 
   return (
-    <div className="map-container">
+    <div style={{ width: '100%', height: '100%', position: 'relative' }}>
       <div ref={containerRef} style={{ width: '100%', height: '100%' }}></div>
       {data && data.length > 0 && (
         <React.Fragment>
-          <div className="legend">
-            <div className="legend-title">Failure Probability</div>
-            <div className="legend-bar"></div>
-            <div className="legend-labels"><span>0%</span><span>50%</span><span>100%</span></div>
-          </div>
+          {showGradient && (
+            <div className="legend" style={{ bottom: 16, right: 16 }}>
+              <div className="legend-title">Failure Probability</div>
+              <div className="legend-bar"></div>
+              <div className="legend-labels"><span>0%</span><span>50%</span><span>100%</span></div>
+            </div>
+          )}
           <div className="route-legend">
             <div className="route-legend-title">Routes</div>
             {routeIds.map(id => (
@@ -1348,21 +1528,114 @@ function MapView({ data, showActual, showLines }) {
   );
 }
 
+/* ---------- ExplorationView ---------- */
+
+function ExplorationView({ data, showActual, showLines, showGradient }) {
+  const [infoStop, setInfoStop] = useState(null);
+  const [chartStop, setChartStop] = useState(null);
+  const [chartPct, setChartPct] = useState(50);
+  const mapColRef = useRef(null);
+
+  // Tag each stop with its index for time-chart lookups
+  const taggedData = useMemo(() => (data || []).map((s, i) => ({ ...s, _stopIdx: i })), [data]);
+
+  return (
+    <div className="map-container" style={{ position: 'relative', display: 'flex', flexDirection: 'column' }}>
+      <div ref={mapColRef} style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ height: chartStop !== null ? (100 - chartPct) + '%' : '100%', minHeight: 0, transition: chartStop !== null ? 'none' : 'height 0.3s' }}>
+          <MapView
+            data={taggedData}
+            showActual={showActual}
+            showLines={showLines}
+            showGradient={showGradient}
+            onStopInfo={(stop) => setInfoStop(prev => prev && prev._stopIdx === stop._stopIdx ? null : stop)}
+            onStopChart={(stop) => setChartStop(prev => prev && prev._stopIdx === stop._stopIdx ? null : stop)}
+          />
+        </div>
+        {chartStop !== null && (
+          <>
+            <div className="resize-handle" onMouseDown={e => {
+              e.preventDefault();
+              const col = mapColRef.current;
+              if (!col) return;
+              const startY = e.clientY;
+              const startPct = chartPct;
+              const colH = col.getBoundingClientRect().height;
+              const onMove = (ev) => {
+                const dy = ev.clientY - startY;
+                const newPct = Math.max(20, Math.min(80, startPct - (dy / colH) * 100));
+                setChartPct(newPct);
+              };
+              const onUp = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp); };
+              document.addEventListener('mousemove', onMove);
+              document.addEventListener('mouseup', onUp);
+            }} />
+            <div style={{ height: chartPct + '%', minHeight: 0 }}>
+              <TimeChart
+                stopIdx={chartStop._stopIdx}
+                stop={chartStop}
+                onClose={() => setChartStop(null)}
+                showLabels={false}
+                endpoint='/api/exploration-time-chart'
+              />
+            </div>
+          </>
+        )}
+      </div>
+      {/* Info popover overlay */}
+      {infoStop && (() => {
+        const stop = infoStop;
+        const pc = stop.postal_code ?? '';
+        const fmtPC = pc.length === 6 ? pc.slice(0,3) + ' ' + pc.slice(3) : pc || 'N/A';
+        return (
+          <div style={{
+            position: 'absolute', top: 16, left: 16, zIndex: 800,
+            background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10,
+            padding: '12px 16px', fontSize: 12, lineHeight: 1.7,
+            boxShadow: '0 4px 20px rgba(0,0,0,0.12)', minWidth: 220,
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <span style={{ fontWeight: 600, color: '#1a1a2e', fontSize: 13 }}>Package Details</span>
+              <span style={{ cursor: 'pointer', color: '#94a3b8', fontSize: 16, lineHeight: 1 }}
+                    onClick={() => setInfoStop(null)}>×</span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2px 16px' }}>
+              <div><strong>Terminal:</strong> {stop.terminal_id ?? 'N/A'}</div>
+              <div><strong>Route:</strong> {stop.route_id ?? 'N/A'}</div>
+              <div><strong>Postal Code:</strong> {fmtPC}</div>
+              <div><strong>Municipality:</strong> {stop.municip_nam ?? 'N/A'}</div>
+              <div><strong>Sequence:</strong> #{stop.seq_num ?? 'N/A'}</div>
+              <div><strong>Probability:</strong> {((stop.prob ?? 0) * 100).toFixed(1)}%</div>
+            </div>
+          </div>
+        );
+      })()}
+    </div>
+  );
+}
+
 /* ========== INTERVENTION COMPONENTS ========== */
 
 /* ---------- CriteriaSelector ---------- */
 
 function CriteriaSelector({ criteria, onRun, loading }) {
   const methods = Object.keys(criteria);
+
+  // Seed defaults from the first method's schema (both have min_recall_failure)
+  const seedDefaults = (method) => {
+    const defaults = {};
+    (criteria[method]?.kwargs_schema || []).forEach(f => { defaults[f.name] = f.default; });
+    return defaults;
+  };
+
   const [selected, setSelected] = useState(null);
-  const [kwargs, setKwargs] = useState({});
+  const [kwargs, setKwargs] = useState(seedDefaults(methods[0] || 'pr_auc'));
 
   const handleSelect = (method) => {
     setSelected(method);
-    // Pre-fill defaults from schema
-    const defaults = {};
-    criteria[method].kwargs_schema.forEach(f => { defaults[f.name] = f.default; });
-    setKwargs(defaults);
+    // Keep existing kwargs but fill in any missing defaults from the new method.
+    const newDefaults = seedDefaults(method);
+    setKwargs(prev => ({ ...newDefaults, ...prev }));
   };
 
   const handleChange = (name, value) => {
@@ -1373,53 +1646,47 @@ function CriteriaSelector({ criteria, onRun, loading }) {
     if (selected) onRun(selected, kwargs);
   };
 
+  const minRecallPct = Math.round((kwargs['min_recall_failure'] ?? 0.15) * 100);
+
+  const methodDesc = {
+    pr_auc: 'Selects the model with the best precision-recall tradeoff on held-out validation data.',
+    intervention_cost: 'Selects the model and threshold that minimizes net cost: false alarms × cost_fp + missed failures × cost_fn − caught failures × saving_tp.',
+  };
+
   return (
-    <div className="step-content" style={{ maxWidth: 960 }}>
-      <h2 className="step-title">Choose a decision criteria</h2>
-      <p className="step-subtitle">Select how the model should flag stops for intervention</p>
-      <div className="intv-criteria-row">
+    <div className="step-content" style={{ maxWidth: 700 }}>
+      <h2 className="step-title">Choose model selection method</h2>
+      <p className="step-subtitle">How should the best model be picked?</p>
+
+      {/* Selection cards */}
+      <div className="intv-criteria-row" style={{ justifyContent: 'center' }}>
         {methods.map(method => {
           const info = criteria[method];
           const isSelected = selected === method;
+          // Cost fields: everything except min_recall_failure (shown separately below)
+          const costFields = info.kwargs_schema.filter(f => f.name !== 'min_recall_failure');
           return (
             <div
               key={method}
               className={'intv-criteria-card' + (isSelected ? ' intv-criteria-selected' : '')}
+              style={{ maxWidth: 300 }}
               onClick={() => handleSelect(method)}
             >
-              <div className="intv-criteria-title">{info.label.split(' (')[0]}</div>
-              <div className="intv-criteria-desc">
-                {method === 'min_recall' && 'Catch at least X% of failures'}
-                {method === 'expected_value' && 'Minimize total intervention cost'}
-                {method === 'precision_at_k' && 'Flag the minimum stops to reach a recall target'}
-              </div>
-              {isSelected && (
+              <div className="intv-criteria-title">{info.label}</div>
+              <div className="intv-criteria-desc">{methodDesc[method]}</div>
+              {isSelected && costFields.length > 0 && (
                 <div className="intv-criteria-inputs" onClick={e => e.stopPropagation()}>
-                  {info.kwargs_schema.map(field => (
+                  {costFields.map(field => (
                     <div key={field.name}>
                       <div className="intv-input-label">{field.label}</div>
                       <input
                         className="intv-input"
                         type="number"
-                        min={field.min !== undefined ? (field.type === 'float' && field.max === 1.0 ? field.min * 100 : field.min) : undefined}
-                        max={field.max !== undefined ? (field.type === 'float' && field.max === 1.0 ? 100 : field.max) : undefined}
-                        step={field.type === 'float' ? 1 : 1}
-                        value={
-                          field.max === 1.0
-                            ? Math.round((kwargs[field.name] ?? field.default) * 100)
-                            : (kwargs[field.name] ?? field.default)
-                        }
-                        onChange={e => {
-                          const raw = parseFloat(e.target.value);
-                          const val = field.max === 1.0 ? raw / 100 : raw;
-                          handleChange(field.name, val);
-                        }}
+                        min={field.min ?? 0}
+                        step={0.5}
+                        value={kwargs[field.name] ?? field.default}
+                        onChange={e => handleChange(field.name, e.target.value)}
                       />
-                      {field.max === 1.0 && (
-                        <div style={{ fontSize: 10, color: '#9ca3af', marginTop: 2 }}>
-                          {((kwargs[field.name] ?? field.default) * 100).toFixed(0)}% selected
-                        </div>
-                      )}
                     </div>
                   ))}
                 </div>
@@ -1428,8 +1695,31 @@ function CriteriaSelector({ criteria, onRun, loading }) {
           );
         })}
       </div>
+
+      {/* Shared min_recall slider — only for pr_auc (cost sweep doesn't need a recall floor) */}
+      {selected && selected !== 'intervention_cost' && (
+        <div style={{ marginTop: 24, padding: '16px 20px', background: '#f8f9fb',
+                      border: '1px solid #e2e8f0', borderRadius: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            <span style={{ fontSize: 13, fontWeight: 600, color: '#374151' }}>Minimum recall</span>
+            <span style={{ fontSize: 15, fontWeight: 700, color: '#3b82f6' }}>{minRecallPct}%</span>
+          </div>
+          <input
+            type="range"
+            min={1} max={100} step={1}
+            value={minRecallPct}
+            onChange={e => handleChange('min_recall_failure', parseFloat(e.target.value) / 100)}
+            style={{ width: '100%', accentColor: '#3b82f6' }}
+          />
+          <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 4 }}>
+            Flag the fewest stops that still catch at least {minRecallPct}% of true failures.
+          </div>
+        </div>
+      )}
+
       <button
         className="intv-run-btn"
+        style={{ marginTop: 24 }}
         disabled={!selected || loading}
         onClick={handleRun}
       >
@@ -1484,7 +1774,7 @@ function PlaceholderResult() {
 
 /* ---------- InterventionMapView ---------- */
 
-function InterventionMapView({ allStops, routeStops, selectedStop, showGradient, showLines, onStopClick, onStopInfo, onStopChart, onStopHover }) {
+function InterventionMapView({ allStops, routeStops, selectedStop, showGradient, showLines, onStopClick, onStopDblClick, onStopInfo, onStopChart, onStopHover }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const layerRef = useRef(null);
@@ -1492,9 +1782,13 @@ function InterventionMapView({ allStops, routeStops, selectedStop, showGradient,
   const onStopInfoRef = useRef(onStopInfo);
   const onStopChartRef = useRef(onStopChart);
   const onStopHoverRef = useRef(onStopHover);
+  const onStopClickRef = useRef(onStopClick);
+  const onStopDblClickRef = useRef(onStopDblClick);
   useEffect(() => { onStopInfoRef.current = onStopInfo; }, [onStopInfo]);
   useEffect(() => { onStopChartRef.current = onStopChart; }, [onStopChart]);
   useEffect(() => { onStopHoverRef.current = onStopHover; }, [onStopHover]);
+  useEffect(() => { onStopClickRef.current = onStopClick; }, [onStopClick]);
+  useEffect(() => { onStopDblClickRef.current = onStopDblClick; }, [onStopDblClick]);
 
   // Resize map when container changes size (e.g. chart panel opens/closes)
   useEffect(() => {
@@ -1569,7 +1863,25 @@ function InterventionMapView({ allStops, routeStops, selectedStop, showGradient,
       })
       .addTo(lg);
 
-      marker.on('click', () => { if (onStopClick) onStopClick(stop); });
+      // Distinguish single click (scroll + highlight) from double click (enter route).
+      // On a double click Leaflet fires: click → click → dblclick.
+      // We debounce the click so only the single-click action fires when there
+      // is no follow-up click within 250 ms.
+      let clickTimer = null;
+      marker.on('click', (e) => {
+        if (clickTimer) {
+          clearTimeout(clickTimer);
+          clickTimer = null;
+          if (onStopDblClickRef.current) onStopDblClickRef.current(stop);
+        } else {
+          clickTimer = setTimeout(() => {
+            clickTimer = null;
+            if (onStopClickRef.current) onStopClickRef.current(stop);
+          }, 250);
+        }
+      });
+      // Prevent Leaflet's default double-click map zoom.
+      marker.on('dblclick', (e) => { L.DomEvent.stopPropagation(e); });
 
       // Hover-to-open popup with delayed close so user can reach it
       let closeTimer = null;
@@ -1639,51 +1951,75 @@ function InterventionMapView({ allStops, routeStops, selectedStop, showGradient,
 
 /* ---------- TimeChart ---------- */
 
-function TimeChart({ stopIdx, stop, onClose, showLabels }) {
+function TimeChart({ stopIdx, stop, onClose, showLabels, endpoint = '/api/time-chart' }) {
   const canvasRef = useRef(null);
   const chartRef = useRef(null);
+  // Keep chartData and selectedDayIdx in refs so Effect 2 can read latest values
+  // without being a dependency — this prevents unnecessary chart rebuilds.
+  const chartDataRef = useRef(null);
+  const selectedDayIdxRef = useRef(0);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [chartData, setChartData] = useState(null);
-  // 0 = bottom = reference/attempted day; 4 = top = furthest future day
+  // renderTick increments whenever the chart should redraw (but NOT reset zoom).
+  const [renderTick, setRenderTick] = useState(0);
+  // selectedDayIdx as state so the slider UI stays reactive.
   const [selectedDayIdx, setSelectedDayIdx] = useState(0);
 
-  // Effect 1: fetch data only when the stop changes; reset slider to reference day
+  const setDay = (idx) => {
+    selectedDayIdxRef.current = idx;
+    setSelectedDayIdx(idx);
+    setRenderTick(t => t + 1);
+  };
+
+  // Effect 1: fetch data when stop changes. Never clears the existing chart.
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    setChartData(null);
-    setSelectedDayIdx(0);
 
-    fetch('/api/time-chart', {
+    fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ stop_index: stopIdx }),
     })
       .then(r => { if (!r.ok) throw new Error('Failed to load chart'); return r.json(); })
-      .then(data => { if (!cancelled) { setLoading(false); setChartData(data); } })
+      .then(data => {
+        if (cancelled) return;
+        chartDataRef.current = data;
+        selectedDayIdxRef.current = 0;
+        setSelectedDayIdx(0);
+        setLoading(false);
+        setRenderTick(t => t + 1);
+      })
       .catch(e => { if (!cancelled) { setError(e.message); setLoading(false); } });
 
     return () => { cancelled = true; };
   }, [stopIdx]);
 
-  // Derive ordered unique day names from curves (backend emits them in chronological order)
-  const orderedDays = chartData ? (() => {
+  // Derive ordered days for the slider UI (computed from ref, not state)
+  const orderedDays = chartDataRef.current ? (() => {
     const seen = new Set(), days = [];
-    for (const dc of chartData.curves) {
+    for (const dc of chartDataRef.current.curves) {
       if (!seen.has(dc.day_name)) { days.push(dc.day_name); seen.add(dc.day_name); }
     }
     return days;
   })() : [];
 
-  // Effect 2: (re)build chart whenever data, day selection, or labels toggle changes
+  // Effect 2: update chart whenever renderTick changes.
+  // Uses refs for data/dayIdx so it never resets zoom when only day or stop changes.
   useEffect(() => {
-    if (!chartData || !canvasRef.current) return;
+    const data = chartDataRef.current;
+    if (!data || !canvasRef.current) return;
 
-    const data = chartData;
-    const selectedDayName = orderedDays[selectedDayIdx] ?? orderedDays[0] ?? null;
-    const isRefDay = selectedDayIdx === 0;
+    const dayIdx = selectedDayIdxRef.current;
+    const days = (() => {
+      const seen = new Set(), d = [];
+      for (const dc of data.curves) { if (!seen.has(dc.day_name)) { d.push(dc.day_name); seen.add(dc.day_name); } }
+      return d;
+    })();
+    const selectedDayName = days[dayIdx] ?? days[0] ?? null;
+    const isRefDay = dayIdx === 0;
 
     const displayCurves = selectedDayName
       ? data.curves.filter(dc => dc.day_name === selectedDayName)
@@ -1704,7 +2040,6 @@ function TimeChart({ stopIdx, stop, onClose, showLabels }) {
       fill: false,
     }];
 
-    // Threshold line spanning the full window
     datasets.push({
       label: data.decision_label || 'Threshold',
       data: [{ x: xMin, y: data.decision_line }, { x: xMax, y: data.decision_line }],
@@ -1715,7 +2050,6 @@ function TimeChart({ stopIdx, stop, onClose, showLabels }) {
       fill: false,
     });
 
-    // Reference marker — only shown on the attempted day
     if (isRefDay && data.reference && data.reference.minute != null) {
       const refPoint = displayCurves.find(dc => dc.is_reference) ??
         displayCurves.reduce((best, dc) =>
@@ -1737,70 +2071,78 @@ function TimeChart({ stopIdx, stop, onClose, showLabels }) {
       });
     }
 
-    if (chartRef.current) chartRef.current.destroy();
-    chartRef.current = new Chart(canvasRef.current, {
-      type: 'line',
-      data: { datasets },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        interaction: { mode: 'index', intersect: false },
-        scales: {
-          x: {
-            type: 'linear',
-            min: xMin,
-            max: xMax,
-            grid: { display: false },
-            ticks: {
-              stepSize: 30,
-              callback: v => {
-                if (v % 60 === 0) {
-                  return String(Math.floor(v / 60)).padStart(2,'0') + ':00';
-                }
-                return ''; // half-hour: tick mark only, no label
-              },
-              font: { size: 10 },
-              maxRotation: 45,
-              autoSkip: false,
-            },
-          },
-          y: {
-            grid: { display: false },
-            title: { display: true, text: 'P(failure)', font: { size: 11 } },
-            min: 0, max: 1,
-            ticks: { font: { size: 10 } },
-          },
-        },
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            filter: ctx => ctx.dataset._isMarker !== true,
-            callbacks: {
-              title: () => '',
-              label: ctx => {
-                const v = ctx.parsed.x;
-                const h = String(Math.floor(v / 60)).padStart(2,'0');
-                const m = String(v % 60).padStart(2,'0');
-                return [
-                  (ctx.parsed.y * 100).toFixed(1) + '%',
-                  h + ':' + m,
-                ];
+    if (chartRef.current) {
+      // Update data in-place — do NOT touch x.min / x.max so zoom is preserved.
+      chartRef.current.data.datasets = datasets;
+      chartRef.current.update('none');
+    } else {
+      chartRef.current = new Chart(canvasRef.current, {
+        type: 'line',
+        data: { datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          scales: {
+            x: {
+              type: 'linear',
+              min: xMin,
+              max: xMax,
+              grid: { display: false },
+              ticks: {
+                stepSize: 30,
+                callback: v => {
+                  if (v % 60 === 0) {
+                    return String(Math.floor(v / 60)).padStart(2,'0') + ':00';
+                  }
+                  return '';
+                },
+                font: { size: 10 },
+                maxRotation: 45,
+                autoSkip: false,
               },
             },
+            y: {
+              grid: { display: false },
+              title: { display: true, text: 'P(failure)', font: { size: 11 } },
+              min: 0, max: 1,
+              ticks: { font: { size: 10 } },
+            },
+          },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              filter: ctx => ctx.dataset._isMarker !== true,
+              callbacks: {
+                title: () => '',
+                label: ctx => {
+                  const v = ctx.parsed.x;
+                  const h = String(Math.floor(v / 60)).padStart(2,'0');
+                  const m = String(v % 60).padStart(2,'0');
+                  return [
+                    (ctx.parsed.y * 100).toFixed(1) + '%',
+                    h + ':' + m,
+                  ];
+                },
+              },
+            },
           },
         },
-      },
-    });
+      });
+    }
+  }, [renderTick, showLabels]);
 
+  // Destroy only on unmount
+  useEffect(() => {
     return () => { if (chartRef.current) { chartRef.current.destroy(); chartRef.current = null; } };
-  }, [chartData, showLabels, selectedDayIdx]);
+  }, []);
 
   // Format stop info line
   const infoLine = (() => {
     if (!stop) return '';
     const pc = stop.postal_code ?? '';
     const fmtPC = pc.length === 6 ? pc.slice(0,3) + ' ' + pc.slice(3) : pc || '';
-    const refDay = chartData?.reference?.day_name ?? '';
+    const refDay = chartDataRef.current?.reference?.day_name ?? '';
     const parts = [stop.address_line, fmtPC, stop.terminal_id, stop.route_id, refDay]
       .filter(Boolean);
     return parts.join(' | ');
@@ -1837,7 +2179,7 @@ function TimeChart({ stopIdx, stop, onClose, showLabels }) {
               return (
                 <span
                   key={name}
-                  onClick={() => setSelectedDayIdx(idx)}
+                  onClick={() => setDay(idx)}
                   style={{
                     fontSize: 9, fontWeight: selectedDayIdx === idx ? 700 : 400,
                     color: selectedDayIdx === idx ? '#6366f1' : '#94a3b8',
@@ -1851,7 +2193,7 @@ function TimeChart({ stopIdx, stop, onClose, showLabels }) {
               type="range"
               min={0} max={orderedDays.length - 1}
               value={selectedDayIdx}
-              onChange={e => setSelectedDayIdx(Number(e.target.value))}
+              onChange={e => setDay(Number(e.target.value))}
               style={{ writingMode:'vertical-lr', direction:'rtl', height:'calc(100% - 10px)', width:18, cursor:'pointer', accentColor:'#6366f1' }}
             />
           </div>
@@ -1863,7 +2205,7 @@ function TimeChart({ stopIdx, stop, onClose, showLabels }) {
 
 /* ---------- StopCard ---------- */
 
-function StopCard({ stop, rank, inRouteView, isCollapsed, isHighlighted, showLabels, showGradient, onClick, onInfoToggle, onChartToggle, showInfo, showChart }) {
+function StopCard({ stop, rank, inRouteView, isCollapsed, isHighlighted, showLabels, showGradient, onClick, onDoubleClick, onInfoToggle, onChartToggle, showInfo, showChart }) {
   // Left border: gradient mode → prob color; else flagged=warm amber, not-flagged=soft indigo
   const borderColor = showGradient
     ? probToColor(stop.prob)
@@ -1915,7 +2257,7 @@ function StopCard({ stop, rank, inRouteView, isCollapsed, isHighlighted, showLab
 
   return (
     <div className="intv-card" style={{ borderLeftColor: borderColor, ...highlightStyle }}>
-      <div className="intv-card-header" onClick={onClick}>
+      <div className="intv-card-header" onClick={onClick} onDoubleClick={onDoubleClick}>
         <div className="intv-card-left">
           {inRouteView ? (
             <div style={{ marginBottom:2 }}>
@@ -2017,19 +2359,21 @@ function StopCardList({ flaggedStops, allStops, onBack }) {
     setHighlightedStop(null);
   };
 
-  // Map marker click: update highlighted stop and scroll matching card into view
+  // Map marker single click: scroll to card + highlight (but don't enter route view)
   const handleMapStopClick = (stop) => {
+    setHighlightedStop(stop);
+    const idx = listStops.findIndex(s => s === stop || s.seq_num === stop.seq_num);
+    if (idx >= 0) {
+      if (cardRefs.current[idx]) cardRefs.current[idx].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      if (chartStopIdx !== null) setChartStopIdx(idx);
+    }
+  };
+
+  // Map marker double click: enter route view (flagged stops) or no-op in route view
+  const handleMapStopDblClick = (stop) => {
     if (!inRouteView) {
       const idx = flaggedStops.findIndex(s => s === stop || s.seq_num === stop.seq_num);
       if (idx >= 0) enterRouteView(idx);
-    } else {
-      setHighlightedStop(stop);
-      const idx = (routeStops || []).findIndex(s => s === stop || s.seq_num === stop.seq_num);
-      if (idx >= 0) {
-        if (cardRefs.current[idx]) cardRefs.current[idx].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        // Auto-update chart if one is already open
-        if (chartStopIdx !== null) setChartStopIdx(idx);
-      }
     }
   };
 
@@ -2074,13 +2418,13 @@ function StopCardList({ flaggedStops, allStops, onBack }) {
                   Route {anchorStop.route_id}
                 </div>
                 <div style={{ fontSize:11, color:'#0369a1', marginTop:2 }}>
-                  Terminal {anchorStop.terminal_id} · {listStops.length} stop{listStops.length !== 1 ? 's' : ''} in sequence
+                  Terminal {anchorStop.terminal_id} · {listStops.length} package{listStops.length !== 1 ? 's' : ''} in sequence
                 </div>
               </div>
             </div>
           ) : (
             <div style={{ padding:'6px 12px', fontSize:11, color:'#6b7280' }}>
-              {flaggedStops.length} flagged stop{flaggedStops.length !== 1 ? 's' : ''} — click a stop to see its route
+              {flaggedStops.length} flagged package{flaggedStops.length !== 1 ? 's' : ''} — double-click to see its route
             </div>
           )}
           {listStops.map((stop, idx) => (
@@ -2099,12 +2443,11 @@ function StopCardList({ flaggedStops, allStops, onBack }) {
                 onInfoToggle={() => setInfoStopIdx(prev => prev === idx ? null : idx)}
                 onChartToggle={() => setChartStopIdx(prev => prev === idx ? null : idx)}
                 onClick={() => {
-                  if (inRouteView) {
-                    setHighlightedStop(stop);
-                    if (chartStopIdx !== null) setChartStopIdx(idx);
-                  } else {
-                    enterRouteView(idx);
-                  }
+                  setHighlightedStop(stop);
+                  if (chartStopIdx !== null) setChartStopIdx(idx);
+                }}
+                onDoubleClick={() => {
+                  if (!inRouteView) enterRouteView(idx);
                 }}
               />
             </div>
@@ -2137,13 +2480,8 @@ function StopCardList({ flaggedStops, allStops, onBack }) {
                 const idx = listStops.findIndex(s => s === stop || s._stopIdx === stop._stopIdx);
                 if (idx >= 0) setChartStopIdx(prev => prev === idx ? null : idx);
               }}
-              onStopHover={(stop) => {
-                setHoveredMapStop(stop);
-                if (stop) {
-                  const idx = listStops.findIndex(s => s === stop || s._stopIdx === stop._stopIdx);
-                  if (idx >= 0 && cardRefs.current[idx]) cardRefs.current[idx].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                }
-              }}
+              onStopHover={(stop) => { setHoveredMapStop(stop); }}
+              onStopDblClick={handleMapStopDblClick}
             />
           </div>
           {chartStopIdx !== null && listStops[chartStopIdx] && (<>
@@ -2210,20 +2548,15 @@ function InterventionWizard({ date, terminalsForDate, filterOptions,
   if (subStep === 'result' && decisionResult) {
     const flaggedStops = decisionResult.stops.filter(s => s.flagged === 1);
     const allStops = decisionResult.stops;
-    const isPrecisionAtK = selectedMethod === 'precision_at_k';
 
     return (
       <div className="intv-result-area">
         <DecisionSummary result={decisionResult} />
-        {isPrecisionAtK ? (
-          <StopCardList
-            flaggedStops={flaggedStops}
-            allStops={allStops}
-            onBack={null}
-          />
-        ) : (
-          <PlaceholderResult />
-        )}
+        <StopCardList
+          flaggedStops={flaggedStops}
+          allStops={allStops}
+          onBack={null}
+        />
       </div>
     );
   }
@@ -2245,6 +2578,7 @@ function App() {
   const [routeDataError, setRouteDataError] = useState(null);
   const [showActual, setShowActual] = useState(false);
   const [showLines, setShowLines] = useState(true);
+  const [showGradient, setShowGradient] = useState(false);
 
   // API-driven filter options
   const [filterOptions, setFilterOptions] = useState(null);
@@ -2444,6 +2778,7 @@ function App() {
           stopCounts={stopCounts}
           showActual={showActual}
           showLines={showLines}
+          showGradient={showGradient}
           intvTerminal={intvTerminal}
           intvMethod={intvMethod}
           intvKwargs={intvKwargs}
@@ -2451,6 +2786,7 @@ function App() {
           filterOptions={filterOptions}
           onToggleActual={() => setShowActual(v => !v)}
           onToggleLines={() => setShowLines(v => !v)}
+          onToggleGradient={() => setShowGradient(v => !v)}
           onDateClick={handleDateClick}
           onModeClick={handleModeClick}
           onExplTerminalClick={handleExplTerminalClick}
@@ -2476,7 +2812,7 @@ function App() {
           ? <div style={{padding:'40px 20px',color:'#dc2626',fontSize:13}}>Failed to load routes: {routeDataError}</div>
           : <RouteSelector routes={routes} stopCounts={stopCounts} onConfirm={handleRoutesConfirm} />
         )}
-        {step === 'map' && <MapView data={displayedData} showActual={showActual} showLines={showLines} />}
+        {step === 'map' && <ExplorationView data={displayedData} showActual={showActual} showLines={showLines} showGradient={showGradient} />}
         {step === 'intervention' && (
           <InterventionWizard
             date={selectedDate}
@@ -2529,6 +2865,9 @@ body {
 @keyframes tw { from { max-width: 0; } to { max-width: 100%; } }
 @keyframes blink { 0%, 100% { border-right-color: currentColor; } 50% { border-right-color: transparent; } }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes doorLeft  { from { transform: translateX(0); } to { transform: translateX(-105%); } }
+@keyframes doorRight { from { transform: translateX(0); } to { transform: translateX( 105%); } }
+@keyframes revealIn  { from { opacity: 0; transform: scaleY(0.88); } to { opacity: 1; transform: scaleY(1); } }
 
 .tw-line {
   overflow: hidden;
@@ -2562,6 +2901,78 @@ body {
 .onboarding-subtitle.visible {
   animation: fadeIn 0.8s ease forwards;
 }
+
+/* ---- product-demo banner + split doors ---- */
+.ob-banner-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ob-banner {
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  background: #ffffff;
+  border: 2px solid #e2e8f0;
+  padding: 40px 80px;
+  min-width: 480px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: padding 0.6s cubic-bezier(.4,0,.2,1),
+              min-height 0.6s cubic-bezier(.4,0,.2,1),
+              box-shadow 0.6s ease;
+  box-shadow: 0 4px 32px rgba(26,26,46,0.08);
+  min-height: 116px;
+}
+.ob-banner.split-open {
+  padding: 52px 80px 56px;
+  min-height: 280px;
+  box-shadow: 0 12px 48px rgba(26,26,46,0.14);
+}
+.ob-title-text {
+  font-size: 5rem;
+  font-weight: 400;
+  color: #1a1a2e;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  position: relative;
+  z-index: 4;
+  transition: opacity 0.25s ease;
+}
+.ob-banner.split-open .ob-title-text { opacity: 0; pointer-events: none; }
+.ob-door {
+  position: absolute;
+  top: 0; bottom: 0;
+  width: 50%;
+  background: #ffffff;
+  z-index: 3;
+  will-change: transform;
+}
+.ob-door-left  { left: 0;  border-radius: 20px 0 0 20px; }
+.ob-door-right { right: 0; border-radius: 0 20px 20px 0; }
+.ob-door-left.slide  { animation: doorLeft  0.7s cubic-bezier(.4,0,.2,1) forwards; }
+.ob-door-right.slide { animation: doorRight 0.7s cubic-bezier(.4,0,.2,1) forwards; }
+.ob-inner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+  padding: 32px 48px;
+}
+.ob-inner.visible {
+  animation: revealIn 0.5s ease 0.35s forwards;
+  pointer-events: auto;
+}
+.ob-inner-row { text-align: center; line-height: 1.35; }
+.ob-inner-row-1 { font-size: 2.2rem; font-weight: 400; color: #1a1a2e; margin-bottom: 14px; letter-spacing: 0.01em; }
+.ob-inner-row-2 { font-size: 1.4rem; font-weight: 300; color: #475569; letter-spacing: 0.04em; }
 
 /* ---- onboarding overlay ---- */
 .onboarding {
@@ -2864,6 +3275,35 @@ body {
   margin-top: 8px;
 }
 .btn-new-selection:hover { background: #f3f4f6; color: #374151; border-color: #d1d5db; }
+
+/* ---- hover tooltip ---- */
+.stop-hover-tooltip .leaflet-popup-content-wrapper {
+  border-radius: 10px; box-shadow: 0 4px 20px rgba(0,0,0,0.12); padding: 0;
+}
+.stop-hover-tooltip .leaflet-popup-content { margin: 12px 16px 10px; }
+.stop-hover-tooltip .leaflet-popup-tip { border-top-color: #fff; }
+
+/* ---- resize handle ---- */
+.resize-handle {
+  height: 6px; cursor: ns-resize; background: #f1f5f9;
+  border-top: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0;
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0; user-select: none;
+}
+.resize-handle:hover { background: #e0f2fe; }
+.resize-handle::after {
+  content: ''; width: 32px; height: 2px; border-radius: 1px; background: #94a3b8;
+}
+
+/* ---- pulse ring ---- */
+@keyframes pulse-ring { 0% { transform: translate(-50%,-50%) scale(1); opacity: 0.6; } 100% { transform: translate(-50%,-50%) scale(2.2); opacity: 0; } }
+.intv-pulse-ring {
+  width: 18px; height: 18px; border-radius: 50%;
+  background: rgba(14,165,233,0.35);
+  animation: pulse-ring 1.8s ease-out infinite;
+  position: absolute; top: 50%; left: 50%;
+  transform: translate(-50%,-50%); pointer-events: none;
+}
 </style>
 </head>
 <body>
@@ -2934,47 +3374,76 @@ function buildTooltip(stop) {
 
 function Onboarding({ onProceed }) {
   const [fading, setFading] = useState(false);
-  const [phase, setPhase] = useState(0); // 0=idle, 1=line1, 2=line2, 3=line3, 4=all done
+  // phases: 0=idle 1=typing"Product Demo" 2=done typing 3=banner grows 4=doors slide 5=inner typing 6=inner done
+  const [phase, setPhase] = useState(0);
+  const [innerPhase, setInnerPhase] = useState(0); // 0=idle 1=line1 2=line2 3=done
   const timersRef = useRef([]);
 
+  const push = (fn, ms) => { const id = setTimeout(fn, ms); timersRef.current.push(id); };
+
   useEffect(() => {
-    const t = timersRef.current;
-    t.push(setTimeout(() => setPhase(1), 100));
-    t.push(setTimeout(() => setPhase(2), 3400));
-    t.push(setTimeout(() => setPhase(3), 7200));
-    t.push(setTimeout(() => setPhase(4), 9700));
-    return () => t.forEach(clearTimeout);
+    // "Product Demo" starts typing at 100ms, done at ~3100ms
+    push(() => setPhase(1), 100);
+    push(() => setPhase(2), 3200);
+    // brief pause, then card grows
+    push(() => setPhase(3), 3600);
+    // doors start sliding
+    push(() => setPhase(4), 3900);
+    // inner text begins typing after doors open (~700ms animation)
+    push(() => { setPhase(5); setInnerPhase(1); }, 4700);
+    // line 2 inner text
+    push(() => setInnerPhase(2), 6400);
+    // all done
+    push(() => { setPhase(6); setInnerPhase(3); }, 8000);
+    return () => timersRef.current.forEach(clearTimeout);
   }, []);
 
+  const skipToEnd = () => {
+    timersRef.current.forEach(clearTimeout);
+    setPhase(6);
+    setInnerPhase(3);
+  };
+
   const handleClick = () => {
-    if (phase >= 4) {
-      // Already done — proceed
-      setFading(true); setTimeout(onProceed, 450);
+    if (phase >= 6) {
+      setFading(true);
+      setTimeout(onProceed, 450);
     } else {
-      // Skip to finished state
-      timersRef.current.forEach(clearTimeout);
-      setPhase(4);
+      skipToEnd();
     }
   };
 
-  const cls = (line) => {
-    if (phase > line) return 'tw-line done';
-    if (phase === line) return 'tw-line active';
+  const titleCls = phase === 1 ? 'tw-line active' : phase >= 2 ? 'tw-line done' : 'tw-line';
+
+  const innerCls = (line) => {
+    if (innerPhase > line) return 'tw-line done';
+    if (innerPhase === line) return 'tw-line active';
     return 'tw-line';
   };
 
   return (
     <div className={'onboarding' + (fading ? ' fade-out' : '')} onClick={handleClick}>
-      <div className="tw-row tw-row-1">
-        <span className={cls(1)} style={{ '--tw-dur':'3s', '--tw-steps':12 }}>Product Demo</span>
+      <div className="ob-banner-wrap">
+        <div className={'ob-banner' + (phase >= 3 ? ' split-open' : '')}>
+          {/* title text — fades out when doors open */}
+          <span className={'ob-title-text'}>
+            <span className={titleCls} style={{ '--tw-dur':'3s', '--tw-steps':12 }}>Product Demo</span>
+          </span>
+          {/* door halves — slide apart at phase 4 */}
+          <div className={'ob-door ob-door-left'  + (phase >= 4 ? ' slide' : '')} />
+          <div className={'ob-door ob-door-right' + (phase >= 4 ? ' slide' : '')} />
+          {/* inner reveal panel */}
+          <div className={'ob-inner' + (phase >= 5 ? ' visible' : '')}>
+            <div className="ob-inner-row ob-inner-row-1">
+              <span className={innerCls(1)} style={{ '--tw-dur':'1.6s', '--tw-steps':38 }}>Purolator Delivery Failure Prediction</span>
+            </div>
+            <div className="ob-inner-row ob-inner-row-2">
+              <span className={innerCls(2)} style={{ '--tw-dur':'1.2s', '--tw-steps':16 }}>By: Mostafa Saneii</span>
+            </div>
+          </div>
+        </div>
       </div>
-      <div className="tw-row tw-row-2">
-        <span className={cls(2)} style={{ '--tw-dur':'3.5s', '--tw-steps':38 }}>Purolator Delivery Failure Prediction</span>
-      </div>
-      <div className="tw-row tw-row-3">
-        <span className={cls(3)} style={{ '--tw-dur':'2.2s', '--tw-steps':19 }}>By: Mostafa Saneii</span>
-      </div>
-      <p className={'onboarding-subtitle' + (phase >= 4 ? ' visible' : '')}>Click anywhere to proceed</p>
+      <p className={'onboarding-subtitle' + (phase >= 6 ? ' visible' : '')}>Click anywhere to proceed</p>
     </div>
   );
 }
@@ -3074,8 +3543,8 @@ function RouteSelector({ routes, stopCounts, onConfirm }) {
 
 function LeftPane({
   step, selectedDate, selectedTerminal, selectedRoutes,
-  stopCounts, showActual, showLines,
-  onToggleActual, onToggleLines, onDateClick, onNewSelection
+  stopCounts, showActual, showLines, showGradient,
+  onToggleActual, onToggleLines, onToggleGradient, onDateClick, onNewSelection
 }) {
   if (step < 1) return null;
 
@@ -3112,7 +3581,7 @@ function LeftPane({
           <div className="route-chips">
             {selectedRoutes.map(r => (
               <div key={r} className="route-chip">
-                {r}<span className="route-chip-count">({stopCounts[r] || '?'} stops)</span>
+                {r}<span className="route-chip-count">({stopCounts[r] || '?'} packages)</span>
               </div>
             ))}
           </div>
@@ -3133,6 +3602,12 @@ function LeftPane({
               <div className="toggle-knob"></div>
             </div>
           </div>
+          <div className="toggle-row">
+            <span className="toggle-label">Show probabilities</span>
+            <div className={'toggle-switch' + (showGradient ? ' on' : '')} onClick={onToggleGradient}>
+              <div className="toggle-knob"></div>
+            </div>
+          </div>
           <button className="btn-new-selection" onClick={onNewSelection}>
             &#8635; New Selection
           </button>
@@ -3144,11 +3619,24 @@ function LeftPane({
 
 /* ========== MapView ========== */
 
-function MapView({ data, showActual, showLines }) {
+function MapView({ data, showActual, showLines, showGradient, selectedStop, onStopHover, onStopInfo, onStopChart }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const layerRef = useRef(null);
   const [routeColors, setRouteColors] = useState({});
+  const onStopHoverRef = useRef(onStopHover);
+  const onStopInfoRef  = useRef(onStopInfo);
+  const onStopChartRef = useRef(onStopChart);
+  useEffect(() => { onStopHoverRef.current = onStopHover; }, [onStopHover]);
+  useEffect(() => { onStopInfoRef.current  = onStopInfo;  }, [onStopInfo]);
+  useEffect(() => { onStopChartRef.current = onStopChart; }, [onStopChart]);
+
+  useEffect(() => {
+    if (!containerRef.current) return;
+    const ro = new ResizeObserver(() => { if (mapRef.current) mapRef.current.invalidateSize(); });
+    ro.observe(containerRef.current);
+    return () => ro.disconnect();
+  }, []);
 
   /* init map once */
   useEffect(() => {
@@ -3192,17 +3680,72 @@ function MapView({ data, showActual, showLines }) {
 
       /* markers */
       stops.forEach(stop => {
+        if (stop.gps_latitude == null || stop.gps_longitude == null) return;
         const isFail = stop.actual === 1;
-        L.circleMarker([stop.gps_latitude, stop.gps_longitude], {
-          radius: 7,
-          fillColor: probToColor(stop.prob),
-          color: (showActual && isFail) ? '#dc2626' : '#ffffff',
-          weight: (showActual && isFail) ? 3.5 : 2,
+        const isHighlighted = selectedStop && (stop === selectedStop || stop._stopIdx === selectedStop._stopIdx);
+        const coord = [stop.gps_latitude, stop.gps_longitude];
+
+        const hoverHtml = buildTooltip(stop)
+          + '<div style="display:flex;gap:6px;margin-top:6px;border-top:1px solid #e5e7eb;padding-top:5px;justify-content:center;">'
+          + '<div class="stop-popup-btn" data-action="info" style="cursor:pointer;color:#94a3b8;display:flex;align-items:center;gap:3px;font-size:10px;font-weight:500;" title="Details">'
+          + '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>'
+          + '<span>Info</span></div>'
+          + '<div class="stop-popup-btn" data-action="chart" style="cursor:pointer;color:#94a3b8;display:flex;align-items:center;gap:3px;font-size:10px;font-weight:500;" title="Time chart">'
+          + '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><polyline points="7 14 11 10 14 13 17 8"/></svg>'
+          + '<span>Chart</span></div>'
+          + '</div>';
+
+        const marker = L.circleMarker(coord, {
+          radius: isHighlighted ? 9 : 7,
+          fillColor: showGradient ? probToColor(stop.prob) : (isFail && showActual ? '#dc2626' : '#006B3C'),
+          color: isHighlighted ? '#0ea5e9' : ((showActual && isFail) ? '#dc2626' : '#ffffff'),
+          weight: isHighlighted ? 3 : ((showActual && isFail) ? 3.5 : 2),
           opacity: 1,
           fillOpacity: 0.85,
         })
-        .bindTooltip(buildTooltip(stop), { direction: 'top', offset: [0, -8] })
+        .bindPopup(hoverHtml, { className: 'stop-hover-tooltip', closeButton: false, offset: [0, -6], autoPan: false })
         .addTo(lg);
+
+        let closeTimer = null;
+        const cancelClose = () => { if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; } };
+        const scheduleClose = () => { cancelClose(); closeTimer = setTimeout(() => marker.closePopup(), 300); };
+
+        marker.on('mouseover', () => {
+          cancelClose(); marker.openPopup();
+          if (onStopHoverRef.current) onStopHoverRef.current(stop);
+        });
+        marker.on('mouseout', () => {
+          scheduleClose();
+          if (onStopHoverRef.current) onStopHoverRef.current(null);
+        });
+        marker.on('popupopen', () => {
+          setTimeout(() => {
+            const el = marker.getPopup() && marker.getPopup().getElement();
+            if (!el) return;
+            el.addEventListener('mouseenter', cancelClose);
+            el.addEventListener('mouseleave', scheduleClose);
+            el.querySelectorAll('.stop-popup-btn').forEach(btn => {
+              btn.onmouseenter = () => { btn.style.color = '#3b82f6'; };
+              btn.onmouseleave = () => { btn.style.color = '#94a3b8'; };
+              btn.onclick = (e) => {
+                e.stopPropagation();
+                const action = btn.getAttribute('data-action');
+                if (action === 'info'  && onStopInfoRef.current)  onStopInfoRef.current(stop);
+                if (action === 'chart' && onStopChartRef.current) onStopChartRef.current(stop);
+                marker.closePopup();
+              };
+            });
+          }, 30);
+        });
+
+        if (isHighlighted) {
+          const pulseIcon = L.divIcon({
+            className: '',
+            html: '<div class="intv-pulse-ring"></div>',
+            iconSize: [18, 18], iconAnchor: [9, 9],
+          });
+          L.marker(coord, { icon: pulseIcon, interactive: false, zIndexOffset: -10 }).addTo(lg);
+        }
       });
     });
 
@@ -3210,20 +3753,22 @@ function MapView({ data, showActual, showLines }) {
       mapRef.current.fitBounds(L.latLngBounds(allCoords), { padding: [40, 40] });
     }
     setTimeout(() => { if (mapRef.current) mapRef.current.invalidateSize(); }, 200);
-  }, [data, showActual, showLines]);
+  }, [data, showActual, showLines, showGradient, selectedStop]);
 
   const routeIds = Object.keys(routeColors).sort();
 
   return (
-    <div className="map-container">
-      <div id="map" ref={containerRef}></div>
+    <div style={{ width: '100%', height: '100%', position: 'relative' }}>
+      <div ref={containerRef} style={{ width: '100%', height: '100%' }}></div>
       {data && data.length > 0 && (
         <React.Fragment>
-          <div className="legend">
-            <div className="legend-title">Failure Probability</div>
-            <div className="legend-bar"></div>
-            <div className="legend-labels"><span>0%</span><span>50%</span><span>100%</span></div>
-          </div>
+          {showGradient && (
+            <div className="legend" style={{ bottom: 16, right: 16 }}>
+              <div className="legend-title">Failure Probability</div>
+              <div className="legend-bar"></div>
+              <div className="legend-labels"><span>0%</span><span>50%</span><span>100%</span></div>
+            </div>
+          )}
           <div className="route-legend">
             <div className="route-legend-title">Routes</div>
             {routeIds.map(id => (
@@ -3239,6 +3784,100 @@ function MapView({ data, showActual, showLines }) {
   );
 }
 
+/* ---------- TimeChart (stub — no API in standalone viewer) ---------- */
+function TimeChart({ onClose }) {
+  return (
+    <div style={{ display:'flex', alignItems:'center', justifyContent:'center', height:'100%', color:'#94a3b8', fontSize:13 }}>
+      <span>Time chart unavailable in standalone viewer</span>
+      <button onClick={onClose} style={{ marginLeft:12, fontSize:11, color:'#94a3b8', background:'none', border:'1px solid #e2e8f0', borderRadius:4, padding:'2px 8px', cursor:'pointer' }}>Close</button>
+    </div>
+  );
+}
+
+/* ---------- ExplorationView ---------- */
+
+function ExplorationView({ data, showActual, showLines, showGradient }) {
+  const [infoStop, setInfoStop] = useState(null);
+  const [chartStop, setChartStop] = useState(null);
+  const [chartPct, setChartPct] = useState(50);
+  const mapColRef = useRef(null);
+
+  const taggedData = useMemo(() => (data || []).map((s, i) => ({ ...s, _stopIdx: i })), [data]);
+
+  return (
+    <div className="map-container" style={{ position: 'relative', display: 'flex', flexDirection: 'column' }}>
+      <div ref={mapColRef} style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ height: chartStop !== null ? (100 - chartPct) + '%' : '100%', minHeight: 0, transition: chartStop !== null ? 'none' : 'height 0.3s' }}>
+          <MapView
+            data={taggedData}
+            showActual={showActual}
+            showLines={showLines}
+            showGradient={showGradient}
+            onStopInfo={(stop) => setInfoStop(prev => prev && prev._stopIdx === stop._stopIdx ? null : stop)}
+            onStopChart={(stop) => setChartStop(prev => prev && prev._stopIdx === stop._stopIdx ? null : stop)}
+          />
+        </div>
+        {chartStop !== null && (
+          <>
+            <div className="resize-handle" onMouseDown={e => {
+              e.preventDefault();
+              const col = mapColRef.current;
+              if (!col) return;
+              const startY = e.clientY;
+              const startPct = chartPct;
+              const colH = col.getBoundingClientRect().height;
+              const onMove = (ev) => {
+                const dy = ev.clientY - startY;
+                const newPct = Math.max(20, Math.min(80, startPct - (dy / colH) * 100));
+                setChartPct(newPct);
+              };
+              const onUp = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp); };
+              document.addEventListener('mousemove', onMove);
+              document.addEventListener('mouseup', onUp);
+            }} />
+            <div style={{ height: chartPct + '%', minHeight: 0 }}>
+              <TimeChart
+                stopIdx={chartStop._stopIdx}
+                stop={chartStop}
+                onClose={() => setChartStop(null)}
+                showLabels={false}
+                endpoint='/api/exploration-time-chart'
+              />
+            </div>
+          </>
+        )}
+      </div>
+      {infoStop && (() => {
+        const stop = infoStop;
+        const pc = stop.postal_code ?? '';
+        const fmtPC = pc.length === 6 ? pc.slice(0,3) + ' ' + pc.slice(3) : pc || 'N/A';
+        return (
+          <div style={{
+            position: 'absolute', top: 16, left: 16, zIndex: 800,
+            background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10,
+            padding: '12px 16px', fontSize: 12, lineHeight: 1.7,
+            boxShadow: '0 4px 20px rgba(0,0,0,0.12)', minWidth: 220,
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <span style={{ fontWeight: 600, color: '#1a1a2e', fontSize: 13 }}>Package Details</span>
+              <span style={{ cursor: 'pointer', color: '#94a3b8', fontSize: 16, lineHeight: 1 }}
+                    onClick={() => setInfoStop(null)}>×</span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2px 16px' }}>
+              <div><strong>Terminal:</strong> {stop.terminal_id ?? 'N/A'}</div>
+              <div><strong>Route:</strong> {stop.route_id ?? 'N/A'}</div>
+              <div><strong>Postal Code:</strong> {fmtPC}</div>
+              <div><strong>Municipality:</strong> {stop.municip_nam ?? 'N/A'}</div>
+              <div><strong>Sequence:</strong> #{stop.seq_num ?? 'N/A'}</div>
+              <div><strong>Probability:</strong> {((stop.prob ?? 0) * 100).toFixed(1)}%</div>
+            </div>
+          </div>
+        );
+      })()}
+    </div>
+  );
+}
+
 /* ========== App ========== */
 
 function App() {
@@ -3249,6 +3888,7 @@ function App() {
   const [displayedData, setDisplayedData] = useState([]);
   const [showActual, setShowActual] = useState(false);
   const [showLines, setShowLines] = useState(true);
+  const [showGradient, setShowGradient] = useState(false);
 
   const dates = useMemo(() => unique(DATA.map(r => r.event_date)), []);
 
@@ -3330,8 +3970,10 @@ function App() {
         stopCounts={stopCounts}
         showActual={showActual}
         showLines={showLines}
+        showGradient={showGradient}
         onToggleActual={() => setShowActual(v => !v)}
         onToggleLines={() => setShowLines(v => !v)}
+        onToggleGradient={() => setShowGradient(v => !v)}
         onDateClick={handleDateClick}
         onNewSelection={handleNewSelection}
       />
@@ -3340,7 +3982,7 @@ function App() {
         {step === 1 && <DateSelector dates={dates} onSelect={handleDateSelect} />}
         {step === 2 && <TerminalSelector terminals={terminals} onSelect={handleTerminalSelect} />}
         {step === 3 && <RouteSelector routes={routes} stopCounts={stopCounts} onConfirm={handleRoutesConfirm} />}
-        {step === 'map' && <MapView data={displayedData} showActual={showActual} showLines={showLines} />}
+        {step === 'map' && <ExplorationView data={displayedData} showActual={showActual} showLines={showLines} showGradient={showGradient} />}
       </div>
     </div>
   );
