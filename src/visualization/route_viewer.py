@@ -1633,9 +1633,8 @@ function CriteriaSelector({ criteria, onRun, loading }) {
 
   const handleSelect = (method) => {
     setSelected(method);
-    // Keep existing kwargs but fill in any missing defaults from the new method.
-    const newDefaults = seedDefaults(method);
-    setKwargs(prev => ({ ...newDefaults, ...prev }));
+    // Reset to this method's own defaults — don't carry over params from other methods.
+    setKwargs(seedDefaults(method));
   };
 
   const handleChange = (name, value) => {
@@ -1958,6 +1957,50 @@ function TimeChart({ stopIdx, stop, onClose, showLabels, endpoint = '/api/time-c
   // without being a dependency — this prevents unnecessary chart rebuilds.
   const chartDataRef = useRef(null);
   const selectedDayIdxRef = useRef(0);
+  // Threshold ref read by the band plugin on every draw call.
+  const thresholdRef = useRef(0.5);
+
+  // Custom plugin: draws red (Fail) band above threshold and green (Success) band below.
+  // Reads thresholdRef so it always uses the latest value without recreating the chart.
+  const bandPluginRef = useRef({
+    id: 'thresholdBands',
+    beforeDraw(chart) {
+      const { ctx, chartArea: { top, bottom, left, right }, scales } = chart;
+      if (!scales.y) return;
+      const yThresh = scales.y.getPixelForValue(thresholdRef.current);
+      const clampedY = Math.max(top, Math.min(bottom, yThresh));
+
+      ctx.save();
+      // Clip all drawing to the chart plot area only
+      ctx.beginPath();
+      ctx.rect(left, top, right - left, bottom - top);
+      ctx.clip();
+
+      // Red (Fail) band above threshold
+      ctx.fillStyle = '#FAEDED';
+      ctx.fillRect(left, top, right - left, clampedY - top);
+
+      // Green (Success) band below threshold
+      ctx.fillStyle = '#EDF9ED';
+      ctx.fillRect(left, clampedY, right - left, bottom - clampedY);
+
+      // Watermark text — use rgba() since canvas ignores 8-digit hex alpha
+      ctx.textAlign = 'right';
+      ctx.font = 'bold 11px sans-serif';
+
+      if (clampedY - top > 16) {
+        ctx.fillStyle = 'rgba(174, 43, 41, 0.25)';
+        ctx.fillText('Fail', right - 4, top + 14);
+      }
+
+      if (bottom - clampedY > 16) {
+        ctx.fillStyle = 'rgba(45, 122, 45, 0.25)';
+        ctx.fillText('Success', right - 4, bottom - 4);
+      }
+
+      ctx.restore();
+    },
+  });
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -2029,26 +2072,20 @@ function TimeChart({ stopIdx, stop, onClose, showLabels, endpoint = '/api/time-c
     const xMin = data.start_minute ?? (displayCurves[0]?.event_minute ?? 0);
     const xMax = data.end_minute ?? (displayCurves[displayCurves.length - 1]?.event_minute ?? 1200);
 
+    // Update threshold ref so the band plugin picks up the new value on next draw.
+    thresholdRef.current = data.decision_line ?? 0.5;
+
     const datasets = [{
       label: selectedDayName || 'Curve',
       data: displayCurves.map(dc => ({ x: dc.event_minute, y: dc.proba_failure })),
-      borderColor: '#6366f1',
-      backgroundColor: '#6366f118',
-      borderWidth: 2,
+      borderColor: '#1e40af',
+      backgroundColor: 'transparent',
+      borderWidth: 2.5,
       pointRadius: 0,
       tension: 0.3,
       fill: false,
+      order: 1,
     }];
-
-    datasets.push({
-      label: data.decision_label || 'Threshold',
-      data: [{ x: xMin, y: data.decision_line }, { x: xMax, y: data.decision_line }],
-      borderColor: '#dc2626',
-      borderDash: [6, 4],
-      borderWidth: 2,
-      pointRadius: 0,
-      fill: false,
-    });
 
     if (isRefDay && data.reference && data.reference.minute != null) {
       const refPoint = displayCurves.find(dc => dc.is_reference) ??
@@ -2057,8 +2094,8 @@ function TimeChart({ stopIdx, stop, onClose, showLabels, endpoint = '/api/time-c
           displayCurves[0]);
       const refProba = refPoint ? refPoint.proba_failure : data.decision_line;
       const markerColor = showLabels
-        ? ((stop && stop.y_true === 1) ? '#ef4444' : '#3b82f6')
-        : '#94a3b8';
+        ? ((stop && stop.y_true === 1) ? '#AE2B29' : '#2D7A2D')
+        : '#475569';
       datasets.push({
         label: 'Attempted delivery',
         data: [{ x: data.reference.minute, y: refProba }],
@@ -2068,6 +2105,7 @@ function TimeChart({ stopIdx, stop, onClose, showLabels, endpoint = '/api/time-c
         pointStyle: 'circle',
         showLine: false,
         _isMarker: true,
+        order: 0,
       });
     }
 
@@ -2128,6 +2166,7 @@ function TimeChart({ stopIdx, stop, onClose, showLabels, endpoint = '/api/time-c
             },
           },
         },
+        plugins: [bandPluginRef.current],
       });
     }
   }, [renderTick, showLabels]);

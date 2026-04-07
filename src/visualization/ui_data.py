@@ -26,7 +26,7 @@ import pandas as pd
 
 DECISION_CRITERIA = {
     "pr_auc": {
-        "label": "Balanced (PR-AUC)",
+        "label": "Best Average Performance (Balanced)",
         # Threshold: flag the fewest stops that still meet the recall floor.
         # Model selection: pick the model with the highest validation PR-AUC.
         "threshold_method": "precision_at_k",
@@ -45,7 +45,7 @@ DECISION_CRITERIA = {
         ],
     },
     "intervention_cost": {
-        "label": "Cost-Based (Weighted)",
+        "label": "Business Imapct (Cost-Based)",
         # Threshold: sweep every possible K on validation, pick the K that
         # minimises FP*cost_fp + FN*cost_fn - TP*cost_tp — no recall floor needed.
         # Model selection: pick the (model, K) pair with the lowest cost.
@@ -267,7 +267,7 @@ def run_decision(
     for k, v in method_kwargs.items():
         if k in _COST_PARAMS:
             thresh_kwargs[k] = v  # cost sweep needs cost params
-            eval_kwargs[k] = v   # evaluate_models needs them for the metric
+            eval_kwargs[k] = v  # evaluate_models needs them for the metric
         elif k in _RECALL_PARAMS and threshold_method != "intervention_cost":
             thresh_kwargs[k] = v  # precision_at_k / min_recall accept this
 
@@ -428,6 +428,7 @@ def build_time_chart_data(
     # Compute x-axis bounds in minutes for the frontend chart.
     def _time_to_minute(t: Any) -> int:
         import datetime as _dt
+
         if isinstance(t, _dt.time):
             return t.hour * 60 + t.minute
         if isinstance(t, str):
