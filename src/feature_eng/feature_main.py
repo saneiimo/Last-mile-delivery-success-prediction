@@ -65,7 +65,7 @@ def add_route_sequence_features(
     )
 
     # Write features back in the original row order.
-    df[seq_label] = tmp["seq_num"].reindex(df.index).astype("Int64")
+    df[seq_label] = tmp["seq_num"].reindex(df.index).astype(np.float64)
     df[route_prog_label] = tmp["route_progress_ratio"].reindex(df.index)
 
     return df
