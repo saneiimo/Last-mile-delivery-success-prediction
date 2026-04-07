@@ -95,7 +95,9 @@ def catboost_prob_vs_time_of_day(
             datetime_col: all_ts_series,
             minute_col: [int(ts.hour * 60 + ts.minute) for ts in all_ts_series],
             "proba_failure": proba[:, positive_class_index],
-            "is_reference": [int(ts.hour * 60 + ts.minute) == ref_minute for ts in all_ts_series],
+            "is_reference": [
+                int(ts.hour * 60 + ts.minute) == ref_minute for ts in all_ts_series
+            ],
         }
     )
     if proba.shape[1] == 2:
@@ -234,7 +236,9 @@ def catboost_prob_vs_day_and_time(
     # Pre-compute reference minute so we can inject it into the reference day.
     ref_minute = int(ref_ts.hour * 60 + ref_ts.minute)
     t_start_minute = int(t_start.hour * 60 + t_start.minute)
-    grid_minutes = {t_start_minute + int(off.total_seconds() / 60) for off in time_offsets}
+    grid_minutes = {
+        t_start_minute + int(off.total_seconds() / 60) for off in time_offsets
+    }
 
     all_rows: list[pd.Series] = []
     day_names: list[str] = []
@@ -255,7 +259,10 @@ def catboost_prob_vs_day_and_time(
         # within the window and isn't already on the regular grid.
         if i == 0:
             ref_day_ts = pd.Timestamp.combine(day_date.date(), ref_ts.time())
-            if day_start_ts <= ref_day_ts <= day_end_ts and ref_minute not in grid_minutes:
+            if (
+                day_start_ts <= ref_day_ts <= day_end_ts
+                and ref_minute not in grid_minutes
+            ):
                 day_ts_list = sorted(day_ts_list + [ref_day_ts])
 
         for ts in day_ts_list:
