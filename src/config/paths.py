@@ -3,9 +3,9 @@ from pathlib import Path
 # project/
 #   src/config/paths.py  -> parents[2] is project root
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-FILE_NAME = "data_extract.txt"
+FILE_NAME = "data_extract_new.txt"
 ADD_NAME = "address_ranges_can_wide.txt"
-PROCESSED_NAME = "df.parquet"
+PROCESSED_NAME = "df_new.parquet"
 DATA_DIR = PROJECT_ROOT / "data"
 RAW_DIR = DATA_DIR / "raw"
 FILE_DIR = RAW_DIR / FILE_NAME
