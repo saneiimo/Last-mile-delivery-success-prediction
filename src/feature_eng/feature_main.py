@@ -3,7 +3,11 @@
 import pandas as pd
 import numpy as np
 from .time_features import add_time_features, add_holiday_flags
-from src.config.config import SUCCESSFUL_REASON_CODE, FAILURE_REASON_CODE
+from src.config.config import (
+    SUCCESSFUL_REASON_CODE,
+    FAILURE_REASON_CODE,
+    EVENT_DATETIME_FORMAT,
+)
 
 
 def build_features(df: pd.DataFrame) -> pd.DataFrame:
@@ -17,19 +21,32 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def add_route_sequence_features(df: pd.DataFrame) -> pd.DataFrame:
+def add_route_sequence_features(
+    df: pd.DataFrame, seq_label: str, route_prog_label: str
+) -> pd.DataFrame:
     """
     Add route-order features based on scan time within each route-day.
 
     Creates `seq_num` as the 1-based stop order and `route_progress_ratio`
     as the normalized position of the stop within the route.
     """
-    tmp = df.copy().sort_values(
+    tmp = df.copy()
+    # Parse datetime-like column; avoid .str operations when already datetime.
+    if not pd.api.types.is_datetime64_any_dtype(tmp["event_datetime"]):
+        tmp["event_datetime"] = pd.to_datetime(
+            tmp["event_datetime"].astype("string").str.strip(),
+            format=EVENT_DATETIME_FORMAT,
+            errors="raise",
+        )
+    tmp = tmp.sort_values(
         by=["terminal_id", "route_id", "event_datetime"],
         ascending=[True, True, True],
         na_position="last",
         kind="mergesort",
     )
+
+    if "event_date" not in tmp.columns:
+        tmp["event_date"] = tmp["event_datetime"].dt.normalize()
 
     group_cols = ["event_date", "terminal_id", "route_id"]
 
@@ -48,8 +65,8 @@ def add_route_sequence_features(df: pd.DataFrame) -> pd.DataFrame:
     )
 
     # Write features back in the original row order.
-    df["seq_num"] = tmp["seq_num"].reindex(df.index).astype("Int64")
-    df["route_progress_ratio"] = tmp["route_progress_ratio"].reindex(df.index)
+    df[seq_label] = tmp["seq_num"].reindex(df.index).astype("Int64")
+    df[route_prog_label] = tmp["route_progress_ratio"].reindex(df.index)
 
     return df
 
