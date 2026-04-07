@@ -26,7 +26,7 @@ def add_rolling_fail_rates(
     jobs: list[dict[str, object]] | None = None,
     agg_func: str | Callable = "sum",
     include_weekends: bool = False,
-) -> tuple[pd.DataFrame, list[str], list[str], list[str]]:
+) -> pd.DataFrame:
     """
     Build rolling numerator/denominator features.
 
