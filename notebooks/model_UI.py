@@ -30,7 +30,7 @@ else:
     from src.data_loader.preprocessing import clean_data
     from src.feature_eng.feature_main import build_features
 
-    df = load_infohub_data(cache=True, num_rows=None)
+    df = load_infohub_data(cache=True, num_days=None)
     print(df.shape)
     df = clean_data(df, start_time=None, end_time=None)  # Skipping filtering by time
     print(df.shape)
