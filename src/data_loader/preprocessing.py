@@ -38,6 +38,7 @@ def clean_data(
     """
     print(" - Data Preprocessing")
     df = _format_cols(df, prec=prec)
+    df = _drop_invalid_rows(df)
     df = filter_by_time_window(df, start_time=start_time, end_time=end_time)
     df = _customer_attempts(df, inc_evnt=inc_evnt)
     print(f"✓ Data preprocessing finished successfully!\n")
@@ -92,6 +93,7 @@ def _format_cols(df: pd.DataFrame, prec: int) -> pd.DataFrame:
         df: Raw input DataFrame.
         prec: Decimal precision for latitude/longitude rounding.
 
+
     Returns:
         A cleaned DataFrame.
     """
@@ -102,12 +104,13 @@ def _format_cols(df: pd.DataFrame, prec: int) -> pd.DataFrame:
     df["terminal_id"] = df["terminal_id"].astype(str).str.strip()
     df["route_id"] = df["route_id"].astype(str).str.strip().str.upper()
 
-    # Parse datetime-like columns
-    df["event_datetime"] = pd.to_datetime(
-        df["event_datetime"].str.strip(),
-        format=EVENT_DATETIME_FORMAT,
-        errors="raise",
-    )
+    # Parse datetime-like column; avoid .str operations when already datetime.
+    if not pd.api.types.is_datetime64_any_dtype(df["event_datetime"]):
+        df["event_datetime"] = pd.to_datetime(
+            df["event_datetime"].astype("string").str.strip(),
+            format=EVENT_DATETIME_FORMAT,
+            errors="raise",
+        )
 
     # If your province column sometimes has full names, map them to 2-letter codes.
     df["province"] = df["province"].astype(str).str.strip().str.upper()
@@ -122,11 +125,6 @@ def _format_cols(df: pd.DataFrame, prec: int) -> pd.DataFrame:
     df["city"] = df["city"].str.upper()
     df["province"] = df["province"].str.upper()
 
-    # Drop invalid addresses
-    valid_address_1 = df["gps_latitude"].notna() & df["gps_longitude"].notna()
-    valid_address_2 = df["postal_code"].notna()
-    valid_address_3 = df["address_line"].notna() & df["city"].notna()
-    df = df[valid_address_1 | valid_address_2 | valid_address_3]
     # Round coordinates
     df["gps_latitude"] = df["gps_latitude"].round(prec)
     df["gps_longitude"] = df["gps_longitude"].round(prec)
@@ -136,16 +134,51 @@ def _format_cols(df: pd.DataFrame, prec: int) -> pd.DataFrame:
         r"\s*-\s*", " - ", regex=True
     )
 
-    # Ensure all postal codes consist of 6 characters if they are not null
-    invld = df["postal_code"].notna() & df["postal_code"].str.len().ne(6)
-
-    if invld.any():
-        bad_rows = df.index[invld].tolist()
-        raise ValueError(f"Invalid postal_code at rows: {bad_rows}")
-
-    # Remove exact duplicate rows
-    df = df.drop_duplicates()
     return df
+
+
+def _drop_invalid_rows(
+    df: pd.DataFrame,
+    *,
+    lat_col: str = "gps_latitude",
+    lon_col: str = "gps_longitude",
+    postal_col: str = "postal_code",
+    address_col: str = "address_line",
+    city_col: str = "city",
+) -> pd.DataFrame:
+    """Remove rows without usable address info and validate postal code length.
+
+    A row is kept when at least one of these is available:
+    1) both latitude and longitude,
+    2) postal code,
+    3) both address line and city.
+
+    Args:
+        df: Input DataFrame.
+        lat_col: Latitude column name.
+        lon_col: Longitude column name.
+        postal_col: Postal code column name.
+        address_col: Street/address column name.
+        city_col: City column name.
+
+    Returns:
+        Filtered DataFrame.
+
+    Raises:
+        ValueError: If any non-null postal code does not have exactly 6 characters.
+    """
+    valid_geo = df[lat_col].notna() & df[lon_col].notna()
+    valid_postal = df[postal_col].notna()
+    valid_text_address = df[address_col].notna() & df[city_col].notna()
+
+    out = df[valid_geo | valid_postal | valid_text_address].copy()
+
+    invld = out[postal_col].notna() & out[postal_col].str.len().ne(6)
+    if invld.any():
+        bad_rows = out.index[invld].tolist()
+        raise ValueError(f"Invalid {postal_col} length at rows: {bad_rows}")
+
+    return out.drop_duplicates()
 
 
 # def _clean_part(value: Any) -> str:
