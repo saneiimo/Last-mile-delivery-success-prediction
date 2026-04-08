@@ -6,13 +6,13 @@ import json
 from pathlib import Path
 
 
-def _save_checkpoint(df, path: Path | str = PROCESSED_DIR / PROCESSED_NAME):
+def save_checkpoint(df, path: Path | str = PROCESSED_DIR / PROCESSED_NAME):
     """Save the current DataFrame to a checkpoint file."""
     df.to_parquet(path, index=False)
     print(f"Saved checkpoint to {path}")
 
 
-def _load_checkpoint(path: Path | str = PROCESSED_DIR / PROCESSED_NAME):
+def load_checkpoint(path: Path | str = PROCESSED_DIR / PROCESSED_NAME):
     """Load the last saved checkpoint file."""
     df = pd.read_parquet(path)
     print(f"Loaded checkpoint from {path}")
@@ -24,7 +24,7 @@ def _labels_path_from_processed(processed_path: Path) -> Path:
     return processed_path.with_suffix(".labels.json")
 
 
-def _save_labels(
+def save_labels(
     delivery_labels: list[str],
     failed_labels: list[str],
     rate_labels: list[str],
@@ -41,7 +41,7 @@ def _save_labels(
         json.dump(payload, f, ensure_ascii=False, indent=2)
 
 
-def _load_labels(
+def load_labels(
     processed_path: Path = PROCESSED_DIR / PROCESSED_NAME,
 ) -> tuple[list[str], list[str], list[str]]:
     """

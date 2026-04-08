@@ -37,8 +37,8 @@ EVENT_DATETIME_FORMAT: str = "%Y-%m-%d %H:%M:%S"
 # Inclusive daily time window used to filter delivery attempts by time of day.
 # START_TIME = time(9, 0)
 # END_TIME = time(17, 0)
-START_TIME = None
-END_TIME = None
+START_TIME = time(8, 0)  # None
+END_TIME = time(19, 0)  # None
 
 # Used to round lat/lon to a fixed decimal points
 LATLON_PREC = 5

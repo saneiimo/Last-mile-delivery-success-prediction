@@ -9,10 +9,10 @@ os.getcwd()
 
 from src.config.paths import PROCESSED_DIR
 from src.data_loader.checkpoint_io import (
-    _save_checkpoint,
-    _save_labels,
-    _load_checkpoint,
-    _load_labels,
+    save_checkpoint,
+    save_labels,
+    load_checkpoint,
+    load_labels,
 )
 from src.config.config_validation import validate_config
 
@@ -20,8 +20,8 @@ PROCESSED_NAME = "df_2603029.parquet"
 processed_path = PROCESSED_DIR / PROCESSED_NAME
 
 if processed_path.is_file():
-    df = _load_checkpoint(processed_path)
-    delivery_labels, failed_labels, rate_labels = _load_labels(processed_path)
+    df = load_checkpoint(processed_path)
+    delivery_labels, failed_labels, rate_labels = load_labels(processed_path)
 
 else:
     print("No checkpoint found:")
@@ -56,8 +56,8 @@ else:
     failed_labels = []
     rate_labels = []
     print(df.shape)
-    _save_checkpoint(df, processed_path)
-    _save_labels(delivery_labels, failed_labels, rate_labels, processed_path)
+    save_checkpoint(df, processed_path)
+    save_labels(delivery_labels, failed_labels, rate_labels, processed_path)
 
     # import importlib
 # importlib.reload(src.data_loader)
