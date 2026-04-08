@@ -31,6 +31,26 @@ DATE_COL = "event_date"
 DELIVERY_FLAG_COL = "ifDelivery"
 FAILED_FLAG_COL = "ifFailed_dlvry"
 
+COLS_TO_DROP = [
+    "stop_id",
+    "event_code",
+    "event_reason_code",
+    "event_description",
+    "location_code",
+    "location_code_description",
+    "barcode_delivery_time",
+    "barcode_shipment_type",
+    "barcode_delivery_type",
+    "barcode_diversion_code",
+    "revised_product_code",
+    "destination_low_density_indicator",
+    "weight",
+    "weight_unit",
+    "length",
+    "width",
+    "height",
+    "measurement_unit",
+]
 
 SLEEP_SECONDS: float = 1.05  # Respect rate limit (max 1 req/sec recommended)
 EVENT_DATETIME_FORMAT: str = "%Y-%m-%d %H:%M:%S"
