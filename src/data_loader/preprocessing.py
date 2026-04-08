@@ -8,6 +8,7 @@ from src.config.config import (
     SUCCESSFUL_REASON_CODE,
     EVENT_DATETIME_FORMAT,
     PROV_NAME_TO_CODE,
+    COLS_TO_DROP,
     LATLON_PREC,
     START_TIME,
     END_TIME,
@@ -18,6 +19,7 @@ def clean_data(
     df: pd.DataFrame,
     seq_label: str,
     route_prog_label: str,
+    cols_to_drop: list[str] = COLS_TO_DROP,
     inc_evnt: list[str] = SUCCESSFUL_REASON_CODE + FAILURE_REASON_CODE,
     prec: int = LATLON_PREC,
     start_time: time = START_TIME,
@@ -43,6 +45,9 @@ def clean_data(
         Cleaned and filtered DataFrame.
     """
     print(" - Data Preprocessing")
+    missing_cols = [col for col in cols_to_drop if col not in df.columns]
+    if missing_cols:
+        raise KeyError(f"Missing required columns: {missing_cols}")
     df = _format_cols(df, prec=prec)
     df = _add_time_window_route_sequence_features(
         df,
@@ -53,6 +58,7 @@ def clean_data(
     )
     df = _drop_invalid_rows(df)
     df = _customer_attempts(df, inc_evnt=inc_evnt)
+    df = df.drop(cols_to_drop, axis=1)
     print(f"✓ Data preprocessing finished successfully!\n")
 
     return df
