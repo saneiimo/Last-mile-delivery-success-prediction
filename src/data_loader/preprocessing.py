@@ -2,6 +2,7 @@
 
 import pandas as pd
 from datetime import time
+from src.feature_eng.feature_main import add_route_sequence_features
 from src.config.config import (
     FAILURE_REASON_CODE,
     SUCCESSFUL_REASON_CODE,
@@ -15,10 +16,12 @@ from src.config.config import (
 
 def clean_data(
     df: pd.DataFrame,
+    seq_label: str,
+    route_prog_label: str,
     inc_evnt: list[str] = SUCCESSFUL_REASON_CODE + FAILURE_REASON_CODE,
     prec: int = LATLON_PREC,
-    start_time: time | None = START_TIME,
-    end_time: time | None = END_TIME,
+    start_time: time = START_TIME,
+    end_time: time = END_TIME,
 ) -> pd.DataFrame:
     """
     Run the full cleaning pipeline for RouteHistory data.
@@ -26,7 +29,10 @@ def clean_data(
     The pipeline:
     1) Standardizes/cleans columns.
     2) Filters to customer-attempt events.
-    3) Filters by time window; keeps attempts where START_TIME ≤ time ≤ END_TIME
+    3) Computes route sequence features within the delivery time window and writes
+        them back to the full frame; as some parcels are scanned early in the morning
+        or late in the afternoon in the terminal.
+    4) Filters to customer-attempt events.
 
     Args:
         df: Raw input DataFrame.
@@ -38,18 +44,55 @@ def clean_data(
     """
     print(" - Data Preprocessing")
     df = _format_cols(df, prec=prec)
+    df = _add_time_window_route_sequence_features(
+        df,
+        seq_label,
+        route_prog_label,
+        start_time=start_time,
+        end_time=end_time,
+    )
     df = _drop_invalid_rows(df)
-    df = filter_by_time_window(df, start_time=start_time, end_time=end_time)
     df = _customer_attempts(df, inc_evnt=inc_evnt)
     print(f"✓ Data preprocessing finished successfully!\n")
 
     return df
 
 
-def filter_by_time_window(
+def _add_time_window_route_sequence_features(
     df: pd.DataFrame,
+    seq_label: str,
+    route_prog_label: str,
+    *,
     start_time: time | None = None,
     end_time: time | None = None,
+    datetime_col: str = "event_datetime",
+) -> pd.DataFrame:
+    """Add route sequence features from a time-windowed copy back to all rows.
+
+    Rows outside the time window are kept in the output and receive missing
+    values for sequence-derived columns.
+    """
+    out = df.copy()
+    filtered = filter_by_time_window(
+        out,
+        start_time=start_time,
+        end_time=end_time,
+        datetime_col=datetime_col,
+    )
+    filtered = add_route_sequence_features(filtered, seq_label, route_prog_label)
+    out[seq_label] = pd.Series(index=out.index, dtype="float64")
+    out[route_prog_label] = pd.Series(index=out.index, dtype="float64")
+
+    out.loc[filtered.index, seq_label] = filtered[seq_label]
+    out.loc[filtered.index, route_prog_label] = filtered[route_prog_label]
+
+    return out
+
+
+def filter_by_time_window(
+    df: pd.DataFrame,
+    start_time: time | None = START_TIME,
+    end_time: time | None = END_TIME,
     datetime_col: str = "event_datetime",
 ) -> pd.DataFrame:
     """
@@ -60,7 +103,13 @@ def filter_by_time_window(
     If `start_time` or `end_time` is `None`, that side of the interval is left unbounded.
     """
     out = df.copy()
-
+    # Parse datetime-like column; avoid .str operations when already datetime.
+    if not pd.api.types.is_datetime64_any_dtype(out["event_datetime"]):
+        out["event_datetime"] = pd.to_datetime(
+            out["event_datetime"].astype("string").str.strip(),
+            format=EVENT_DATETIME_FORMAT,
+            errors="raise",
+        )
     # Extract only the time component so filtering is independent of the date.
     clock_time = out[datetime_col].dt.time
 
