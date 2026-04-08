@@ -9,6 +9,7 @@ _DOW_DUMMY_PREFIX = "is"
 
 
 def add_time_features(df: pd.DataFrame) -> pd.DataFrame:
+
     # Parse datetime-like column; avoid .str operations when already datetime.
     if not pd.api.types.is_datetime64_any_dtype(df["event_datetime"]):
         df["event_datetime"] = pd.to_datetime(
@@ -16,6 +17,7 @@ def add_time_features(df: pd.DataFrame) -> pd.DataFrame:
             format=EVENT_DATETIME_FORMAT,
             errors="raise",
         )
+
     # Day name; Mon, Tue, ...
     df["event_day_name"] = df["event_datetime"].dt.day_name()
     # Date; 2025-08-16, ...
