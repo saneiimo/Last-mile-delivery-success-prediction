@@ -15,7 +15,6 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     df = add_time_features(df)
     df = add_holiday_flags(df)
     df = _add_address_features(df)
-    df = add_route_sequence_features(df)
     df = _add_label(df)
 
     return df
