@@ -50,7 +50,7 @@ def parse_address(
     Run the full address-parsing pipeline on a delivery-attempt DataFrame.
 
     Sequentially applies street-name matching (:func:`add_street_name`) and
-    street-number extraction and validation (:func:`add_street_number`).  The
+    street-number extraction and validation (:func:`add_street_number`). The
     address-ranges master table is loaded and preprocessed once and shared
     between both steps to avoid redundant I/O.
 
@@ -126,12 +126,21 @@ def parse_address(
     df = df.rename(columns={"prov_stat_cd": "prov"})
     if drop_bad_addresses:
         # Drop bad addresses
-        df = df[df["street_nam"].notna() & df["street_num_status"].eq("OK")]
+        df = drop_bad_addresses(df, street_colname='street_nam', street_num_stat_colname='street_num_status', OK_stat_name='OK')
+        df[df["street_nam"].notna() & df["street_num_status"].eq("OK")]
     if drop_weekends:
         # Limit to weekdays
         df = df[~df["is_weekend"]].copy()
     return df
 
+
+def drop_bad_addresses(
+    df: pd.DataFrame, street_colname: str = 'street_nam',
+    street_num_stat_colname: str = 'street_num_status', OK_stat_name: str = 'OK'
+    ) -> pd.DataFrame:
+    """Drops bad addresses; keeps only rows where we have an inferred street name and number"""
+    mask = df[street_colname].notna() & df[street_num_stat_colname].eq(OK_stat_name)
+    return df.loc[mask].reset_index(drop=True)
 
 # ---------------------------------------------------------------------------
 # Shared private helpers
