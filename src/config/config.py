@@ -165,45 +165,6 @@ DLV_PCKP_CODES = [
 ]
 
 
-# # Infohub reason codes treated as successful outcomes.
-# sccss_evnt = ["SIGNATURE_RECV", "ADHOC"]
-
-# # Scan Event values treated as delivery attempts.
-# dlvry_evnt = [
-#     "Delivery",
-#     "Delivery - COS DG",
-#     "6 - Door Knocker Left",
-#     "Delivery - ASR - NO COS",
-#     "1 - Closed",
-#     "8 - Appointment Required",
-#     "Closed",
-#     "Not at Home",
-#     "ASR Undeliverable",
-#     "Not Accessible",
-#     "I know they are closed",
-# ]
-
-# # Service Type values treated as pickup-related.
-# pckup_evnt = [
-#     "Call In Pickup",
-#     "Regular Pickup",
-#     "Regular Bulk Pickup (Express)",
-#     "Bulk Pickup",
-# ]
-
-
-# exc_evnt = [
-#     "Loaded for Delivery",
-#     "20 - Out For Delivery",
-#     "Out For Delivery",
-#     "Job List Clearing",
-#     "Unloaded from Vehicle",
-#     "REMOVED",
-#     "Cancelled by Cust",
-#     "Nothing to pickup",
-#     "Not My Route",
-# ]
-
 # Create normalization mappings for common street types and directions
 # These are standardized abbreviations - add more as needed
 STREET_DIR_MAPPING = {
