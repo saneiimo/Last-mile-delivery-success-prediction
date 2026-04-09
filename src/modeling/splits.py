@@ -15,6 +15,7 @@ from src.config.config import (
     DELIVERY_FLAG_COL,
     FAILED_FLAG_COL,
     ALPHA,
+    EVENT_DATETIME_FORMAT
 )
 
 
@@ -240,7 +241,13 @@ def create_train_test_val(
         raise ValueError("train_size + valid_size + test_size must equal 1.0")
 
     tmp = df.copy()
-    tmp[date_col] = pd.to_datetime(tmp[date_col])
+    # Parse datetime-like column; avoid .str operations when already datetime.
+    if not pd.api.types.is_datetime64_any_dtype(tmp[date_col]):
+        tmp[date_col] = pd.to_datetime(
+            tmp[date_col].astype("string").str.strip(),
+            format=EVENT_DATETIME_FORMAT,
+            errors="raise",
+        )
 
     unique_dates = pd.Series(sorted(tmp[date_col].dropna().unique()))
     n_dates = len(unique_dates)
