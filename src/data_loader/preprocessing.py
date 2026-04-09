@@ -30,10 +30,10 @@ def clean_data(
 
     The pipeline:
     1) Standardizes/cleans columns.
-    2) Filters to customer-attempt events.
-    3) Computes route sequence features within the delivery time window and writes
+    2) Computes route sequence features within the delivery time window and writes
         them back to the full frame; as some parcels are scanned early in the morning
-        or late in the afternoon in the terminal.
+        or late in the afternoon in the terminal (scans done in the terminal)
+    3) Drop rows where too much information is missing from the address fields.
     4) Filters to customer-attempt events.
 
     Args:

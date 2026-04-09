@@ -34,7 +34,6 @@ FAILED_FLAG_COL = "ifFailed_dlvry"
 COLS_TO_DROP = [
     "stop_id",
     "event_code",
-    "event_reason_code",
     "event_description",
     "location_code",
     "location_code_description",
