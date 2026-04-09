@@ -127,7 +127,7 @@ def filter_by_time_window(
 
     # Apply the upper bound when provided.
     if end_time is not None:
-        mask &= clock_time <= end_time
+        mask &= clock_time < end_time
 
     return out.loc[mask].copy()
 
