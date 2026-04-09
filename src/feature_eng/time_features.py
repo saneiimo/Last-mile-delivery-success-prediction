@@ -26,6 +26,8 @@ def add_time_features(df: pd.DataFrame) -> pd.DataFrame:
     df["dow"] = df["event_datetime"].dt.dayofweek
     # 1: Weekend (Sat and Sun), 0: Weekday
     df["is_weekend"] = df["dow"] >= 5
+    # # 15-minute bin numbers
+    df['event_15minute_bin'] = (df['event_minute'] // 15) * 15
     # Time feature from Scan Date (minutes since midnight), then cyclical encoding
     df["event_minute"] = (
         df["event_datetime"].dt.hour * 60 + df["event_datetime"].dt.minute
