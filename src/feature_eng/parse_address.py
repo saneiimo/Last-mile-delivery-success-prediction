@@ -140,7 +140,7 @@ def drop_bad_addresses(
     ) -> pd.DataFrame:
     """Drops bad addresses; keeps only rows where we have an inferred street name and number"""
     mask = df[street_colname].notna() & df[street_num_stat_colname].eq(OK_stat_name)
-    return df.loc[mask].reset_index(drop=True)
+    return df.loc[mask].copy().reset_index(drop=True)
 
 # ---------------------------------------------------------------------------
 # Shared private helpers
