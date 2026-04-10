@@ -13,6 +13,7 @@ from src.config.config import (
     ALPHA_N_GLOBAL,
     TIME_WINDOWS,
 )
+from src.feature_eng.parse_address import drop_bad_addresses
 
 
 # ---------------------------------------------------------------------------
@@ -79,8 +80,7 @@ def add_rolling_fail_rates(
         jobs = sorted(jobs, key=lambda j: j["name_tag"])
 
     # "Good address" policy used for compute_df when job requests dropping bad addresses.
-    good_mask = df["street_nam"].notna() & df["street_num_status"].eq("OK")
-    good_df = df.loc[good_mask].copy()
+    good_df = drop_bad_addresses(df=df, street_colname='street_nam', street_num_stat_colname='street_num_status', OK_stat_name='OK')
 
     for feature_name, group in groupby(jobs, key=lambda j: j["name_tag"]):
         print(f"\t\t--> Starting to add rolling features for {feature_name}.")
@@ -599,3 +599,197 @@ def _append_column_labels(
     """
     for label, group in zip(new_labels, label_groups):
         group.append(label)
+
+
+# ---------------------------------------------------------------------------
+# Optimized version
+# ---------------------------------------------------------------------------
+
+
+def add_rolling_fail_rates_efficient(
+    df: pd.DataFrame,
+    *,
+    jobs: list[dict[str, object]] | None = None,
+    agg_func: str | Callable = "sum",
+    include_weekends: bool = False,
+) -> pd.DataFrame:
+    """
+    Optimized version of ``add_rolling_fail_rates``.
+
+    Key optimizations over the original:
+    1. Pre-compute ``agg_daily`` once per feature family (shared across time windows).
+    2. Replace ``groupby().apply(python_func)`` with vectorized
+       ``groupby().rolling()`` + ``groupby().shift()``.
+    3. Remove the ``lambda`` in ``.agg()`` (forces slow Python path) — use pure
+       named aggregations + post-hoc arithmetic.
+    4. Batch all time windows for the same feature family into a single merge
+       instead of one merge per job.
+    """
+    print(" - Adding Rolling Features (optimized)")
+    if jobs is None:
+        jobs = _create_rolling_jobs()
+    else:
+        jobs = sorted(jobs, key=lambda j: j["name_tag"])
+
+    # Ensure datetime once, up front.
+    if df["event_date"].dtype != "datetime64[ns]":
+        df["event_date"] = pd.to_datetime(df["event_date"])
+
+    good_df = drop_bad_addresses(df=df, street_colname='street_nam', street_num_stat_colname='street_num_status', OK_stat_name='OK')
+
+    # Group jobs by (name_tag, drop_bad_addresses_for_rolling) so we can
+    # compute agg_daily once and iterate time windows within the group.
+    for feature_name, group in groupby(jobs, key=lambda j: j["name_tag"]):
+        print(f"\t\t--> Starting to add rolling features for {feature_name}.")
+
+        group_list = list(group)
+        drop_bad = bool(group_list[0].get("drop_bad_addresses_for_rolling", False))
+        compute_df = good_df if drop_bad else df
+        col_names: list[str] = group_list[0]["col_names"]
+        group_cols = ["event_date"] + col_names
+
+        # --- Step 1: aggregate daily ONCE for all windows of this feature ---
+        agg_daily = _aggregate_daily_efficient(compute_df, group_cols)
+        metric_cols = ["deliveries", "failed_deliveries"]
+
+        # Optionally filter out weekends for rolling computation.
+        if not include_weekends:
+            agg_daily["is_weekend"] = agg_daily["event_date"].dt.day_of_week >= 5
+
+        # Sort once — required for rolling to be correct.
+        if col_names:
+            agg_daily = agg_daily.sort_values(col_names + ["event_date"])
+        else:
+            agg_daily = agg_daily.sort_values("event_date")
+
+        # --- Step 2: compute rolling for ALL time windows at once ---
+        all_rolling_cols: list[str] = []
+        for job in group_list:
+            tw = job["time_window"]
+            base_suffix = f"_{tw}d" if tw is not None else "_xpdng"
+            metric_suffix = f"{base_suffix}_{agg_func}_{feature_name}"
+
+            rolled = _compute_rolling_feature_copy(
+                agg_daily,
+                metric_cols=metric_cols,
+                col_names=col_names,
+                time_window=tw,
+                agg_func=agg_func,
+                include_weekends=include_weekends,
+            )
+            # Rename rolled columns to their final names.
+            rename_map = {m: f"{m}{metric_suffix}" for m in metric_cols}
+            rolled = rolled.rename(columns=rename_map)
+
+            for new_name in rename_map.values():
+                agg_daily[new_name] = rolled[new_name]
+                all_rolling_cols.append(new_name)
+
+        # --- Step 3: single merge onto target_df for all windows ---
+        merge_cols = group_cols + all_rolling_cols
+        rolling_for_merge = agg_daily[merge_cols].drop_duplicates(subset=group_cols)
+
+        existing = [c for c in all_rolling_cols if c in df.columns]
+        if existing:
+            df = df.drop(columns=existing)
+
+        df = df.merge(rolling_for_merge, on=group_cols, how="left")
+
+        print(f"\t\t--> Finished adding rolling features for {feature_name}.\n")
+
+    print("✓ Rolling features added successfully.\n")
+    return df.copy()
+
+
+def _aggregate_daily_efficient(
+    compute_df: pd.DataFrame,
+    group_cols: list[str],
+) -> pd.DataFrame:
+    """
+    One row per group/day with daily operational counts.
+
+    Avoids lambdas in ``.agg()`` so pandas can use its fast C path for all
+    aggregations.
+    """
+    required_cols = {"ifFailed", "ifDelivery", "ifFailed_dlvry"}
+    missing = [c for c in required_cols if c not in compute_df.columns]
+    if missing:
+        raise KeyError(f"Missing required columns in compute_df: {missing}")
+
+    agg_daily = compute_df.groupby(group_cols, as_index=False, dropna=False).agg(
+        parcels=("ifDelivery", "size"),
+        deliveries=("ifDelivery", "sum"),
+        failed_stops=("ifFailed", "sum"),
+        failed_deliveries=("ifFailed_dlvry", "sum"),
+    )
+    # pickups = parcels - deliveries (avoids the lambda that killed performance)
+    agg_daily["pickups"] = agg_daily["parcels"] - agg_daily["deliveries"]
+    return agg_daily
+
+
+def _compute_rolling_feature_copy(
+    agg_daily: pd.DataFrame,
+    *,
+    metric_cols: list[str],
+    col_names: list[str],
+    time_window: int | None,
+    agg_func: str | Callable = "sum",
+    include_weekends: bool = True,
+) -> pd.DataFrame:
+    """
+    Vectorized rolling computation — no ``groupby().apply()`` with Python callback.
+
+    Matches the original ``_compute_rolling_feature`` semantics:
+    - Data is already sorted by (col_names +) event_date.
+    - Rolling/expanding window is applied, then shift(1) excludes the current day.
+    - If ``include_weekends=False``, only weekday rows participate; weekend rows
+      get NaN.
+    """
+    result = pd.DataFrame(index=agg_daily.index)
+
+    # Select rows that participate in the rolling computation.
+    if not include_weekends and "is_weekend" in agg_daily.columns:
+        weekday_mask = ~agg_daily["is_weekend"]
+        work_df = agg_daily.loc[weekday_mask]
+    else:
+        work_df = agg_daily
+
+    if col_names:
+        grouper = work_df.groupby(col_names, dropna=False, sort=False)
+
+        # Rolling / expanding on grouped data.
+        if time_window is None:
+            rolled = grouper[metric_cols].expanding(min_periods=1).agg(agg_func)
+        else:
+            rolled = (
+                grouper[metric_cols]
+                .rolling(window=time_window, min_periods=1)
+                .agg(agg_func)
+            )
+
+        # Drop the extra group-key index levels produced by groupby rolling.
+        rolled = rolled.droplevel(list(range(rolled.index.nlevels - 1)))
+
+        # Lag by 1 within each group — excludes current day from its own window.
+        # Attach group keys so we can groupby column names (not a DataFrame).
+        for cn in col_names:
+            rolled[cn] = work_df.loc[rolled.index, cn].values
+        rolled = rolled.groupby(col_names, dropna=False, sort=False)[metric_cols].shift(1)
+    else:
+        # Global (no subgroups).
+        if time_window is None:
+            rolled = work_df[metric_cols].expanding(min_periods=1).agg(agg_func)
+        else:
+            rolled = (
+                work_df[metric_cols]
+                .rolling(window=time_window, min_periods=1)
+                .agg(agg_func)
+            )
+        rolled = rolled.shift(1)
+
+    # Write results back; non-participating rows (weekends) stay NaN.
+    for m in metric_cols:
+        result[m] = np.nan
+        result.loc[rolled.index, m] = rolled[m].values
+
+    return result
