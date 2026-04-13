@@ -128,7 +128,7 @@ def filter_by_time_window(
     df: pd.DataFrame,
     start_time: time | None = START_TIME,
     end_time: time | None = END_TIME,
-    datetime_col: str = "event_datetime",
+    datetime_col: str = DATETIME_COL,
 ) -> pd.DataFrame:
     """
     Keep rows whose time-of-day in `datetime_col` falls within the given window,
@@ -138,28 +138,21 @@ def filter_by_time_window(
     If `start_time` or `end_time` is `None`, that side of the interval is left unbounded.
     """
     out = df.copy()
-    # Parse datetime-like column; avoid .str operations when already datetime.
-    if not pd.api.types.is_datetime64_any_dtype(out["event_datetime"]):
-        out["event_datetime"] = pd.to_datetime(
-            out["event_datetime"].astype("string").str.strip(),
-            format=EVENT_DATETIME_FORMAT,
-            errors="raise",
-        )
-    # Extract only the time component so filtering is independent of the date.
-    clock_time = out[datetime_col].dt.time
+    s = out[datetime_col]
+    if not pd.api.types.is_datetime64_any_dtype(s):
+        s = pd.to_datetime(s, format=EVENT_DATETIME_FORMAT, errors="raise")
 
-    mask = pd.Series(True, index=out.index)
-
-    # Apply the lower bound when provided.
+    mins = s.dt.hour * 60 + s.dt.minute  # fully vectorized int ops
+    mask = pd.Series(True, index=df.index)
     if start_time is not None:
-        mask &= clock_time >= start_time
+        start_m = start_time.hour * 60 + start_time.minute
+        mask &= mins >= start_m
 
-    # Apply the upper bound when provided.
     if end_time is not None:
-        mask &= clock_time < end_time
+        end_m = end_time.hour * 60 + end_time.minute
+        mask &= mins < end_m
 
-    return out.loc[mask].copy()
-
+    return out.loc[mask]  # no extra copy
 
 def _format_cols(df: pd.DataFrame, prec: int) -> pd.DataFrame:
     """
