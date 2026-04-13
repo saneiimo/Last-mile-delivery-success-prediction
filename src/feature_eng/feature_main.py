@@ -37,12 +37,18 @@ def add_route_sequence_features(
             format=EVENT_DATETIME_FORMAT,
             errors="raise",
         )
-    tmp = tmp.sort_values(
-        by=["terminal_id", "route_id", "event_datetime"],
-        ascending=[True, True, True],
-        na_position="last",
-        kind="mergesort",
+
+    order = (
+        tmp[["event_datetime", "terminal_id", "route_id"]]
+        .sort_values(
+            by=["event_datetime", "terminal_id", "route_id"],
+             na_position="last",
+            kind="quicksort"
+        )
+        .index
     )
+
+    tmp = tmp.loc[order].reset_index(drop=True)
 
     if "event_date" not in tmp.columns:
         tmp["event_date"] = tmp["event_datetime"].dt.normalize()
