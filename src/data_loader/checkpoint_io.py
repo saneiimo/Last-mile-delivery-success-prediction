@@ -19,19 +19,20 @@ def load_checkpoint(path: Path | str = PROCESSED_DIR / PROCESSED_NAME):
     return df
 
 
-def _labels_path_from_processed(processed_path: Path) -> Path:
+def _labels_path_from_processed(processed_path: Path, suffix: str) -> Path:
     """Return sidecar JSON path used to store rolling-label metadata."""
-    return processed_path.with_suffix(".labels.json")
+    return processed_path.with_suffix(f".{suffix}.json")
 
 
 def save_labels(
     delivery_labels: list[str],
     failed_labels: list[str],
     rate_labels: list[str],
+    suffix: str,
     processed_path: Path = PROCESSED_DIR / PROCESSED_NAME,
 ) -> None:
     """Save label lists as JSON next to the parquet checkpoint."""
-    labels_path = _labels_path_from_processed(processed_path)
+    labels_path = _labels_path_from_processed(processed_path, suffix)
     payload = {
         "delivery_labels": delivery_labels,
         "failed_labels": failed_labels,
@@ -42,6 +43,7 @@ def save_labels(
 
 
 def load_labels(
+    suffix: str,
     processed_path: Path = PROCESSED_DIR / PROCESSED_NAME,
 ) -> tuple[list[str], list[str], list[str]]:
     """
@@ -50,7 +52,7 @@ def load_labels(
     Returns empty lists if the sidecar file does not exist (backward compatible
     with older checkpoints that only saved parquet).
     """
-    labels_path = _labels_path_from_processed(processed_path)
+    labels_path = _labels_path_from_processed(processed_path, suffix)
     if not labels_path.is_file():
         return [], [], []
 
