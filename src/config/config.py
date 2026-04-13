@@ -28,6 +28,8 @@ import re
 
 TRAIN_VAL_TEST = [0.7, 0.15, 0.15]
 DATE_COL = "event_date"
+DATETIME_COL = "event_datetime"
+ROUTE_ID = "route_id"
 DELIVERY_FLAG_COL = "ifDelivery"
 FAILED_FLAG_COL = "ifFailed_dlvry"
 
