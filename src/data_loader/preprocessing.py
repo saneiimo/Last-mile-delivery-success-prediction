@@ -78,39 +78,19 @@ def _add_route_daily_load_in_operational_day(
 ) -> pd.DataFrame:
     """Add route-day load features using operational
     days [START_TIME, next START_TIME)."""
-    out = df.copy()
 
-    # Ensure datetime dtype
     if not pd.api.types.is_datetime64_any_dtype(df[event_dt_col]):
-      df[event_dt_col] = pd.to_datetime(df[event_dt_col], errors="coerce")
-
-    # Convert fixed start_time to timedelta (e.g., 08:00 -> 8 hours)
+        df[event_dt_col] = pd.to_datetime(df[event_dt_col], errors="coerce")
     start_offset = pd.Timedelta(
-        hours=start_time.hour,
-        minutes=start_time.minute,
-        seconds=start_time.second,
+        hours=start_time.hour, minutes=start_time.minute, seconds=start_time.second
     )
-
-    # Shift timeline so operational day becomes midnight-based, then floor to day
-    op_day_col = "__op_day"
-    out[op_day_col] = (out[event_dt_col] - start_offset).dt.floor("D")
-
-    # Count stops per route and operational day
-    route_day_load = (
-        out.groupby([route_col, op_day_col], dropna=False)
-        .size()
-        .rename("route_daily_load")
-        .reset_index()
-    )
-
-    # Merge feature back and add log transform
-    out = out.merge(route_day_load, on=[route_col, op_day_col], how="left")
-    out["log_route_daily_load"] = np.log1p(out["route_daily_load"])
-
-    # Optional cleanup of helper key
-    out = out.drop(columns=[op_day_col])
-
-    return out
+    # temporary key only
+    op_day = (df[event_dt_col] - start_offset).dt.floor("D")
+    # avoids extra merge dataframe
+    df["route_daily_load"] = df.groupby([df[route_col], op_day], sort=False)[route_col].transform("size")
+    df["log_route_daily_load"] = np.log1p(df["route_daily_load"])
+    
+    return df
 
 def _add_route_seq_features_in_time_win(
     df: pd.DataFrame,
