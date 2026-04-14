@@ -282,14 +282,13 @@ def add_logit_and_se(
                 stacklevel=2,
             )
             continue
-        alpha = 0 if name_tag == global_key else float(alpha_by_feature[name_tag])
-        alpha_n = alpha_n_global if name_tag == global_key else 0
+        alpha = alpha_n_global if name_tag == global_key else float(alpha_by_feature[name_tag])
         p = df[rate_col]
         n = df[col]
         se_col = f"{col}_SE"
         log_count_col = f"{col}_logcount"
-        new_cols[se_col] = np.sqrt(p * (1 - p) / (n + alpha + alpha_n))
-        new_cols[log_count_col] = np.log(n + alpha + alpha_n)
+        new_cols[se_col] = np.sqrt(p * (1 - p) / (n + alpha))
+        new_cols[log_count_col] = np.log1p(n)
         se_cols.append(se_col)
         log_count_cols.append(log_count_col)
 
