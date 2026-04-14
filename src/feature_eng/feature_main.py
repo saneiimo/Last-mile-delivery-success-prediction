@@ -3,6 +3,7 @@
 import pandas as pd
 import numpy as np
 from .time_features import add_time_features, add_holiday_flags
+from src.data_loader.preprocessing import drop_invalid_rows
 from src.config.config import (
     SUCCESSFUL_REASON_CODE,
     FAILURE_REASON_CODE,
@@ -16,7 +17,7 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     df = add_holiday_flags(df)
     df = _add_address_features(df)
     df = _add_label(df)
-
+    df = drop_invalid_rows(df)
     return df
 
 

@@ -61,7 +61,7 @@ def clean_data(
         start_time=start_time,
         end_time=end_time,
     )
-    df = _drop_invalid_rows(df)
+    
     df = _customer_attempts(df, inc_evnt=inc_evnt)
     df = df.drop(cols_to_drop, axis=1)
     print(f"✓ Data preprocessing finished successfully!\n")
@@ -76,7 +76,7 @@ def _add_route_daily_load_in_operational_day(
     route_col: str = ROUTE_ID,
     event_dt_col: str = DATETIME_COL,
 ) -> pd.DataFrame:
-    """Add route-day load features using operational
+    """Add route-day load features (num parcels) using operational
     days [START_TIME, next START_TIME)."""
 
     if not pd.api.types.is_datetime64_any_dtype(df[event_dt_col]):
@@ -214,7 +214,7 @@ def _format_cols(df: pd.DataFrame, prec: int) -> pd.DataFrame:
     return df
 
 
-def _drop_invalid_rows(
+def drop_invalid_rows(
     df: pd.DataFrame,
     *,
     lat_col: str = "gps_latitude",
