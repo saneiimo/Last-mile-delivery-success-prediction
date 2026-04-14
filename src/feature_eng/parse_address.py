@@ -43,8 +43,6 @@ def parse_address(
     matched_columns: Sequence[str] = MATCH_RESULT_COLUMNS,
     street_name_columns: Sequence[str] = STREET_NAME_COLUMNS,
     result_columns: Sequence[str] = STREET_NUMBER_RESULT_COLUMNS,
-    drop_bad_addresses: bool = True,
-    drop_weekends: bool = True,
 ) -> pd.DataFrame:
     """
     Run the full address-parsing pipeline on a delivery-attempt DataFrame.
@@ -78,10 +76,6 @@ def parse_address(
             :func:`add_street_number`.  Should match ``matched_columns``.
     result_columns : Sequence[str], default STREET_NUMBER_RESULT_COLUMNS
             Street-number output columns appended by :func:`add_street_number`.
-    drop_bad_addresses: bool, default True
-            Drops entries where street name is null or street number is missing or out of range.
-    drop_weekends: bool, default True
-            Drop rows corresponding to weekends.
 
     Returns
     -------
@@ -124,23 +118,9 @@ def parse_address(
     print("\t\t--> Added street numbers")
     df = _compile_full_street_name(df)
     df = df.rename(columns={"prov_stat_cd": "prov"})
-    if drop_bad_addresses:
-        # Drop bad addresses
-        df = drop_bad_addresses(df, street_colname='street_nam', street_num_stat_colname='street_num_status', OK_stat_name='OK')
-        df[df["street_nam"].notna() & df["street_num_status"].eq("OK")]
-    if drop_weekends:
-        # Limit to weekdays
-        df = df[~df["is_weekend"]].copy()
     return df
 
 
-def drop_bad_addresses(
-    df: pd.DataFrame, street_colname: str = 'street_nam',
-    street_num_stat_colname: str = 'street_num_status', OK_stat_name: str = 'OK'
-    ) -> pd.DataFrame:
-    """Drops bad addresses; keeps only rows where we have an inferred street name and number"""
-    mask = df[street_colname].notna() & df[street_num_stat_colname].eq(OK_stat_name)
-    return df.loc[mask].copy().reset_index(drop=True)
 
 # ---------------------------------------------------------------------------
 # Shared private helpers

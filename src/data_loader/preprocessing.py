@@ -18,6 +18,24 @@ from src.config.config import (
     END_TIME,
 )
 
+def drop_weekends(
+    df: pd.DataFrame, isweekend_col: str = 'is_weekend'
+) -> pd. DataFrame:
+    """Drops weekends"""
+    return df[~df["is_weekend"]]
+
+def drop_bad_addresses(
+    df: pd.DataFrame, street_colname: str = 'street_nam',
+    street_num_stat_colname: str = 'street_num_status', OK_stat_name: str = 'OK'
+    ) -> pd.DataFrame:
+    """This function should be placed after parse_address function!
+    Drops bad addresses; keeps only rows where we have an inferred street name and number"""
+    required_cols = [street_colname, street_num_stat_colname, OK_stat_name]
+    missing = [c for c in required_cols if c not in df.columns]
+    if missing:
+        raise KeyError(f"Missing required columns in df: {missing}.\nThis function should be placed after parse_address function!")
+    mask = df[street_colname].notna() & df[street_num_stat_colname].eq(OK_stat_name)
+    return df.loc[mask].copy().reset_index(drop=True)
 
 def clean_data(
     df: pd.DataFrame,
