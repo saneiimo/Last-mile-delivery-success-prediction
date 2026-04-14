@@ -31,7 +31,7 @@ def add_time_features(df: pd.DataFrame) -> pd.DataFrame:
         df["event_datetime"].dt.hour * 60 + df["event_datetime"].dt.minute
     )
     # 15-minute bin numbers
-    df['event_15minute_bin'] = (df['event_minute'] // 15) * 15
+    df['event_15minute_bin'] = df['event_minute'] // 15
     # angle = 2 * np.pi * df["event_minute"] / 1440.0
     # df["event_minute_sin"] = np.sin(angle)
     # df["event_minute_cos"] = np.cos(angle)
