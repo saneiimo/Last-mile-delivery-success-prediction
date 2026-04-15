@@ -29,8 +29,7 @@ from src.feature_eng.rolling_features import (  # noqa: F401
     add_logit_and_se,
 )
 
-from src.feature_eng.parse_address import drop_bad_addresses
-
+from src.data_loader.preprocessing import drop_bad_addresses
 
 # ── public entry point ────────────────────────────────────────────────────
 

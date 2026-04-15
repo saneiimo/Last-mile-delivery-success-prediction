@@ -13,7 +13,7 @@ from src.config.config import (
     ALPHA_N_GLOBAL,
     TIME_WINDOWS,
 )
-from src.feature_eng.parse_address import drop_bad_addresses
+from src.data_loader.preprocessing import drop_bad_addresses
 
 
 # ---------------------------------------------------------------------------
