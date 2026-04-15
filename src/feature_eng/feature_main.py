@@ -76,7 +76,7 @@ def add_route_sequence_features(
     return df
 
 
-def _drop_invalid_rows(
+def drop_invalid_rows(
     df: pd.DataFrame,
     *,
     lat_col: str = "gps_latitude",
