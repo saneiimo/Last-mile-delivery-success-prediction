@@ -38,6 +38,7 @@ from src.modeling.thresholds import select_threshold
 #       model_name -> {
 #           "model"        : fitted estimator,
 #           "uses_filled"  : bool,
+#           "train_proba"  : np.ndarray,
 #           "val_proba"    : np.ndarray,
 #           "test_proba"   : np.ndarray,
 #           "cache_status" : str,
@@ -323,7 +324,7 @@ def evaluate_models(
     print_progress: bool = True,
 ) -> dict[str, object]:
     """
-    Evaluate each model on the held-out test set using its selected threshold,
+    Evaluate each model on train/validation/test using its selected threshold,
     and choose the best model using **validation-set** metrics.
 
     This is the **cheap** Stage 3.  It uses only cached probabilities — no
@@ -364,7 +365,8 @@ def evaluate_models(
       if ``"precision_at_k"`` was used.
     - ``best_k_rate``        : float fraction of stops to flag for the best model,
       or ``None`` if a probability-based method was used.
-    - ``val_summary`` / ``test_summary`` / ``val_metrics`` / ``test_metrics`` /
+    - ``train_summary`` / ``val_summary`` / ``test_summary`` /
+      ``train_metrics`` / ``val_metrics`` / ``test_metrics`` /
       ``outputs`` / ``label_col``.
     """
     if selection_criterion not in ("pr_auc", "intervention_cost"):
@@ -379,6 +381,7 @@ def evaluate_models(
                 "selection_criterion='intervention_cost'."
             )
 
+    y_train = np.asarray(model_store["splits"]["y_train"])
     y_val = np.asarray(model_store["splits"]["y_val"])
     y_test = np.asarray(model_store["splits"]["y_test"])
 
@@ -391,6 +394,7 @@ def evaluate_models(
     if print_progress:
         print("\n--- Test evaluation (using selected thresholds) ---")
 
+    train_metrics: dict[str, dict] = {}
     val_metrics: dict[str, dict] = {}
     test_metrics: dict[str, dict] = {}
     outputs: dict[str, dict] = {}
@@ -398,15 +402,24 @@ def evaluate_models(
     for model_name, t_data in threshold_results.items():
         threshold = t_data["threshold"]   # float or None
         k_rate = t_data.get("k_rate")     # float or None
+        train_proba = model_store["models"][model_name]["train_proba"]
         val_proba = t_data["val_proba"]
         val_pred = t_data["val_pred"]
         test_proba = model_store["models"][model_name]["test_proba"]
 
         if k_rate is not None:
+            train_pred = _predict_top_k_rate(train_proba, k_rate)
             # Scale K to the test-set size so the flag rate stays consistent.
             test_pred = _predict_top_k_rate(test_proba, k_rate)
         else:
+            train_pred = (train_proba >= threshold).astype(int)
             test_pred = (test_proba >= threshold).astype(int)
+
+        train_name = f"{model_name} (train)"
+        train_metrics[train_name] = evaluate_binary_classification(
+            train_name, y_train, train_pred, train_proba, verbose=False,
+            **cost_kwargs,
+        )
 
         val_name = f"{model_name} (val)"
         val_metrics[val_name] = evaluate_binary_classification(
@@ -423,12 +436,15 @@ def evaluate_models(
         outputs[model_name] = {
             "threshold": threshold,
             "k_rate": k_rate,
+            "train_proba": train_proba,
+            "train_pred": train_pred,
             "val_proba": val_proba,
             "val_pred": val_pred,
             "test_proba": test_proba,
             "test_pred": test_pred,
         }
 
+    train_summary = pd.DataFrame(train_metrics).T
     val_summary = pd.DataFrame(val_metrics).T
     test_summary = pd.DataFrame(test_metrics).T
 
@@ -458,6 +474,8 @@ def evaluate_models(
         cols = ["precision_1", "recall_1", "f1_1", "pr_auc"]
         if "intervention_cost" in next(iter(val_metrics.values())):
             cols = cols + ["intervention_cost"]
+        print("\nTraining summary:")
+        print(train_summary[cols].to_string())
         print("\nValidation summary:")
         print(val_summary[cols].to_string())
         print("\nTest summary:")
@@ -486,8 +504,10 @@ def evaluate_models(
         "best_threshold": best_threshold,
         "best_k_rate": best_k_rate,
         "outputs": outputs,
+        "train_summary": train_summary,
         "val_summary": val_summary,
         "test_summary": test_summary,
+        "train_metrics": train_metrics,
         "val_metrics": val_metrics,
         "test_metrics": test_metrics,
     }
@@ -630,10 +650,10 @@ def _train_single_model(
     print_progress: bool,
 ) -> dict[str, object]:
     """
-    Fit one model (or load from cache) and compute val/test probabilities.
+    Fit one model (or load from cache) and compute train/val/test probabilities.
 
-    Returns a dict with keys: model, uses_filled, val_proba, test_proba,
-    cache_status.
+    Returns a dict with keys: model, uses_filled, train_proba, val_proba,
+    test_proba, cache_status.
     """
     X_train, y_train = _select_inputs_for_model(split_data, uses_filled, stage="train")
     X_val, _y_val = _select_inputs_for_model(split_data, uses_filled, stage="val")
@@ -675,12 +695,14 @@ def _train_single_model(
         if print_progress:
             print(f"[{model_name}] cache miss: trained and saved model artifact.")
 
+    train_proba: np.ndarray = model.predict_proba(X_train)[:, 1]
     val_proba: np.ndarray = model.predict_proba(X_val)[:, 1]
     test_proba: np.ndarray = model.predict_proba(X_test)[:, 1]
 
     return {
         "model": model,
         "uses_filled": uses_filled,
+        "train_proba": train_proba,
         "val_proba": val_proba,
         "test_proba": test_proba,
         "cache_status": "hit" if cache_hit else "miss",
