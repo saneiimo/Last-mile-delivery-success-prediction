@@ -22,7 +22,7 @@ For each unique address we sort events by timestamp and assign them to
     so we always keep only the first row of each cluster.
 
 Edge cases handled correctly:
-- radius=1min, 5 events×45s apart, same outcome  →  one cluster (keep 1)
+- radius=1min, 5 events*45s apart, same outcome  →  one cluster (keep 1)
 - [outcome=0 @ 9:00, outcome=1 @ 9:00:30, outcome=0 @ 9:00:45]:
     clusters → [0], [1], [0]  →  third row dropped (same outcome as first,
     within radius of previous same-outcome event)
@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import pandas as pd
 import numpy as np
+from src.config.config import DATETIME_COL
 
 
 # Default address key columns
@@ -57,7 +58,7 @@ OUTCOME_COL = "ifFailed_dlvry"
 def dedup_temporal_duplicates(
     df: pd.DataFrame,
     *,
-    datetime_col: str = "event_datetime",
+    datetime_col: str = DATETIME_COL,
     temporal_radius: pd.Timedelta | str = pd.Timedelta("1min"),
     address_key: tuple[str, ...] | list[str] = DEFAULT_ADDRESS_KEY,
     outcome_col: str = OUTCOME_COL,
