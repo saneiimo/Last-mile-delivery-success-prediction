@@ -22,7 +22,7 @@ def drop_weekends(
     df: pd.DataFrame, isweekend_col: str = 'is_weekend'
 ) -> pd. DataFrame:
     """Drops weekends"""
-    return df[~df["is_weekend"]]
+    return df[~df[isweekend_col]]
 
 def drop_bad_addresses(
     df: pd.DataFrame, street_colname: str = 'street_nam',
