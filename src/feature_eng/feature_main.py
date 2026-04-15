@@ -16,7 +16,7 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     df = add_holiday_flags(df)
     df = _add_address_features(df)
     df = _add_label(df)
-    df = _drop_invalid_rows(df)
+#    df = drop_invalid_rows(df)
     return df
 
 
