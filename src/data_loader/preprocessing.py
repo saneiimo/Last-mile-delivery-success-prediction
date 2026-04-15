@@ -30,10 +30,10 @@ def drop_bad_addresses(
     ) -> pd.DataFrame:
     """This function should be placed after parse_address function!
     Drops bad addresses; keeps only rows where we have an inferred street name and number"""
-    required_cols = [street_colname, street_num_stat_colname, OK_stat_name]
+    required_cols = [street_colname, street_num_stat_colname]
     missing = [c for c in required_cols if c not in df.columns]
     if missing:
-        raise KeyError(f"Missing required columns in df: {missing}.\nThis function should be placed after parse_address function!")
+        raise KeyError(f"Missing required columns in df: {missing}. This function should be placed after parse_address function!")
     mask = df[street_colname].notna() & df[street_num_stat_colname].eq(OK_stat_name)
     return df.loc[mask].copy().reset_index(drop=True)
 
@@ -72,13 +72,13 @@ def clean_data(
         raise KeyError(f"Missing required columns: {missing_cols}")
     df = _format_cols(df, prec=prec)
     df = _add_route_daily_load_in_operational_day(df)
-    df = _add_route_seq_features_in_time_win(
-        df,
-        seq_label,
-        route_prog_label,
-        start_time=start_time,
-        end_time=end_time,
-    )
+    # df = _add_route_seq_features_in_time_win(
+    #     df,
+    #     seq_label,
+    #     route_prog_label,
+    #     start_time=start_time,
+    #     end_time=end_time,
+    # )
     
     df = _customer_attempts(df, inc_evnt=inc_evnt)
     df = df.drop(cols_to_drop, axis=1)
@@ -232,48 +232,7 @@ def _format_cols(df: pd.DataFrame, prec: int) -> pd.DataFrame:
     return df
 
 
-def drop_invalid_rows(
-    df: pd.DataFrame,
-    *,
-    lat_col: str = "gps_latitude",
-    lon_col: str = "gps_longitude",
-    postal_col: str = "postal_code",
-    address_col: str = "address_line",
-    city_col: str = "city",
-) -> pd.DataFrame:
-    """Remove rows without usable address info and validate postal code length.
 
-    A row is kept when at least one of these is available:
-    1) both latitude and longitude,
-    2) postal code,
-    3) both address line and city.
-
-    Args:
-        df: Input DataFrame.
-        lat_col: Latitude column name.
-        lon_col: Longitude column name.
-        postal_col: Postal code column name.
-        address_col: Street/address column name.
-        city_col: City column name.
-
-    Returns:
-        Filtered DataFrame.
-
-    Raises:
-        ValueError: If any non-null postal code does not have exactly 6 characters.
-    """
-    valid_geo = df[lat_col].notna() & df[lon_col].notna()
-    valid_postal = df[postal_col].notna()
-    valid_text_address = df[address_col].notna() & df[city_col].notna()
-
-    out = df[valid_geo | valid_postal | valid_text_address].copy()
-
-    invld = out[postal_col].notna() & out[postal_col].str.len().ne(6)
-    if invld.any():
-        bad_rows = out.index[invld].tolist()
-        raise ValueError(f"Invalid {postal_col} length at rows: {bad_rows}")
-
-    return out.drop_duplicates()
 
 
 # def _clean_part(value: Any) -> str:
