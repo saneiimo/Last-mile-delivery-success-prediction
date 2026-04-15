@@ -48,7 +48,7 @@ def add_route_sequence_features(
         .index
     )
 
-    tmp = tmp.loc[order].reset_index(drop=True)
+    tmp = tmp.loc[order]
 
     if "event_date" not in tmp.columns:
         tmp["event_date"] = tmp["event_datetime"].dt.normalize()
@@ -70,8 +70,8 @@ def add_route_sequence_features(
     )
 
     # Write features back in the original row order.
-    df[seq_label] = tmp["seq_num"].reindex(df.index).astype(np.float64)
-    df[route_prog_label] = tmp["route_progress_ratio"].reindex(df.index)
+    df[seq_label] = tmp["seq_num"].astype(np.float64)
+    df[route_prog_label] = tmp["route_progress_ratio"]
 
     return df
 
