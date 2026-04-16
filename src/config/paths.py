@@ -7,12 +7,17 @@ FILE_NAME = "data_extract_new.txt"
 ADD_NAME = "address_ranges_can_wide.txt"
 AGEFSA_NAME = "AgeFSA.csv"
 PROCESSED_NAME = "df_new.parquet"
+PCCF_FILENAME = "pccf_fccp_V2503_2021.txt"
+PCCF_RETIRED_FILENAME = "pccf_retired_fccp_retraite_V2503_2021.txt"
+
 DATA_DIR = PROJECT_ROOT / "data"
+EXTERNAL_DIR = DATA_DIR / "external"
 RAW_DIR = DATA_DIR / "raw"
+PROCESSED_DIR = DATA_DIR / "processed"
+
 FILE_DIR = RAW_DIR / FILE_NAME
 ADDRESS_DIR = RAW_DIR / ADD_NAME
-PROCESSED_DIR = DATA_DIR / "processed"
-AGEFSA_DIR = DATA_DIR / "external" / AGEFSA_NAME
+AGEFSA_DIR = EXTERNAL_DIR / AGEFSA_NAME
 CHECKPOINT_DIR = PROCESSED_DIR / PROCESSED_NAME
 # NOTEBOOKS_DIR = PROJECT_ROOT / "notebooks"
 
