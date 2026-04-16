@@ -97,7 +97,9 @@ def load_pccf(
     cache_path = filepath.with_suffix(".parquet")
 
     if cache and cache_path.exists():
-        return pd.read_parquet(cache_path)
+        df = pd.read_parquet(cache_path)
+        print("\t\t--> Loaded PCCF from the Parquet file.")
+        return df
 
     df = pd.read_fwf(
         filepath,
@@ -107,7 +109,7 @@ def load_pccf(
         encoding="latin-1", # Statistics Canada files use latin-1 / ISO-8859-1
         header=None,
     )
-
+    print("\t\t--> Loaded PCCF from the txt file.")
     # Cast numeric columns
     df["LAT"]  = pd.to_numeric(df["LAT"],  errors="coerce")
     df["LONG"] = pd.to_numeric(df["LONG"], errors="coerce")
