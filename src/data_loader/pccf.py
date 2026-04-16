@@ -36,8 +36,8 @@ COLSPECS_1INDEXED = [
     ("DAuid",                    (126, 133)),
     ("dissemination_block",      (134, 136)),
     ("Rep_Pt_Type",              (137, 137)),
-    ("LAT",                      (138, 148)),
-    ("LONG",                     (149, 161)),
+    ("LAT_PCCF",                 (138, 148)),
+    ("LONG_PCCF",                (149, 161)),
     ("SLI",                      (162, 162)),
     ("PCtype",                   (163, 163)),
     ("Comm_Name",                (164, 193)),
@@ -57,8 +57,8 @@ colnames = [name for name, _ in COLSPECS_1INDEXED]
 
 # Column data types — numeric fields cast explicitly, everything else is string
 DTYPES = {
-    "LAT":  float,
-    "LONG": float,
+    "LAT_PCCF":  float,
+    "LONG_PCCF": float,
     "SLI":  "Int8",   # nullable integer (some records may be blank)
 }
 
@@ -111,8 +111,8 @@ def load_pccf(
     )
     print("\t\t--> Loaded PCCF from the txt file.")
     # Cast numeric columns
-    df["LAT"]  = pd.to_numeric(df["LAT"],  errors="coerce")
-    df["LONG"] = pd.to_numeric(df["LONG"], errors="coerce")
+    df["LAT_PCCF"]  = pd.to_numeric(df["LAT_PCCF"],  errors="coerce")
+    df["LONG_PCCF"] = pd.to_numeric(df["LONG_PCCF"], errors="coerce")
     df["SLI"]  = pd.to_numeric(df["SLI"],  errors="coerce").astype("Int8")
 
     # Strip whitespace from all string columns
@@ -228,12 +228,12 @@ FED13uid        : Federal Electoral District unique identifier — 2013 Represen
 
 GEOCODING COORDINATES
 ----------------------
-LAT             : Latitude in decimal degrees of the representative point. What this
+LAT_PCCF        : Latitude in decimal degrees of the representative point. What this
                   represents depends on Rep_Pt_Type (see below). NOT necessarily the
                   centroid of the postal code — it's the centroid of the lowest-level
                   geographic area the postal code was geocoded to.
 
-LONG            : Longitude in decimal degrees (negative = west of prime meridian).
+LONG_PCCF       : Longitude in decimal degrees (negative = west of prime meridian).
 
 Rep_Pt_Type     : Identifies the geographic level of the representative point (and thus
                   the precision of LAT/LONG).
