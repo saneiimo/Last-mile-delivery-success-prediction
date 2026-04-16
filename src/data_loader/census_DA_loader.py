@@ -16,8 +16,9 @@ import bisect
 import hashlib
 import json
 import warnings
+from collections.abc import Callable, Hashable
 from pathlib import Path
-from typing import Hashable, Union, cast
+from typing import Union, cast
 from src.config.paths import SURVEY_DIR, SURVEY_ROW_DIR
 import pandas as pd
 
@@ -31,30 +32,30 @@ import pandas as pd
 # Nullable Int / Float dtypes let blank cells become <NA> instead of forcing
 # the column to object.
 COLUMN_DTYPES: dict[str, str] = {
-    "CENSUS_YEAR":          "Int16",
-    "DGUID":                "string",
-    "ALT_GEO_CODE":         "string",
-    "GEO_LEVEL":            "string",
-    "GEO_NAME":             "string",
-    "TNR_SF":               "Float64",
-    "TNR_LF":               "Float64",
-    "DATA_QUALITY_FLAG":    "string",
-    "CHARACTERISTIC_ID":    "Int16",
-    "CHARACTERISTIC_NAME":  "string",
-    "CHARACTERISTIC_NOTE":  "Int16",
-    "C1_COUNT_TOTAL":       "Float64",
-    "C2_COUNT_MEN+":        "Float64",
-    "C3_COUNT_WOMEN+":      "Float64",
-    "C10_RATE_TOTAL":       "Float64",
-    "C11_RATE_MEN+":        "Float64",
-    "C12_RATE_WOMEN+":      "Float64",
+    "CENSUS_YEAR": "Int16",
+    "DGUID": "string",
+    "ALT_GEO_CODE": "string",
+    "GEO_LEVEL": "string",
+    "GEO_NAME": "string",
+    "TNR_SF": "Float64",
+    "TNR_LF": "Float64",
+    "DATA_QUALITY_FLAG": "string",
+    "CHARACTERISTIC_ID": "Int16",
+    "CHARACTERISTIC_NAME": "string",
+    "CHARACTERISTIC_NOTE": "Int16",
+    "C1_COUNT_TOTAL": "Float64",
+    "C2_COUNT_MEN+": "Float64",
+    "C3_COUNT_WOMEN+": "Float64",
+    "C10_RATE_TOTAL": "Float64",
+    "C11_RATE_MEN+": "Float64",
+    "C12_RATE_WOMEN+": "Float64",
 }
 
 # The raw header has six identical "SYMBOL" entries (one per count column).
 # pandas auto-suffixes them on read; rename so each symbol is tied to its
 # preceding count column.
 SYMBOL_RENAME: dict[str, str] = {
-    "SYMBOL":   "SYMBOL_C1",
+    "SYMBOL": "SYMBOL_C1",
     "SYMBOL.1": "SYMBOL_C2",
     "SYMBOL.2": "SYMBOL_C3",
     "SYMBOL.3": "SYMBOL_C10",
@@ -63,8 +64,8 @@ SYMBOL_RENAME: dict[str, str] = {
 }
 
 DEFAULT_READ_CSV_KWARGS: dict = {
-    "encoding":   "latin-1",  # Statistics Canada files use latin-1 / ISO-8859-1
-    "dtype":      COLUMN_DTYPES,
+    "encoding": "latin-1",  # Statistics Canada files use latin-1 / ISO-8859-1
+    "dtype": COLUMN_DTYPES,
     "low_memory": False,
 }
 
@@ -117,7 +118,50 @@ def load_census_rows_by_da(
     missing : list[str]
         DAuids present in ``da_source`` but not found in the geo file.
     """
-    # --- 1. Extract unique DAuids ------------------------------------------
+    da_list = _extract_da_list(da_source, da_column)
+
+    census_data_path = Path(census_data_path)
+    cache_parquet, cache_missing = _cache_paths(census_data_path, da_list)
+    if cache and cache_parquet.exists():
+        data, missing = _read_cache(cache_parquet, cache_missing)
+        print("\t\t--> Loaded census slice from the Parquet cache.")
+        return data, missing
+
+    geo_by_name = _load_geo_index(geo_starting_row_path, geo_name_col, line_number_col)
+    ranges, missing = _resolve_da_line_ranges(da_list, geo_by_name, line_number_col)
+
+    if not ranges:
+        empty = pd.DataFrame()
+        if cache:
+            _write_cache(empty, missing, cache_parquet, cache_missing)
+        return empty, missing
+
+    starts, ends = _merge_ranges(ranges)
+    data = _read_census_slice(census_data_path, starts, ends, read_csv_kwargs)
+
+    _add_characteristic_depth(data)
+    _add_parent_characteristic_id(data)
+    data["CHARACTERISTIC_NAME"] = data["CHARACTERISTIC_NAME"].str.strip()
+
+    print("\t\t--> Loaded census slice from the CSV file.")
+
+    if cache:
+        _write_cache(data, missing, cache_parquet, cache_missing)
+
+    return data, missing
+
+
+def _extract_da_list(
+    da_source: Union[pd.DataFrame, str, Path],
+    da_column: str,
+) -> list[str]:
+    """Return the unique, stripped DAuids from a DataFrame or file path.
+
+    ``da_source`` can be a DataFrame already in memory, or a path to a
+    ``.csv`` / ``.parquet`` file containing ``da_column``. Values are coerced
+    to string and stripped so that "  35060001 " and "35060001" collapse to
+    one entry, and so leading-zero identifiers survive any prior int casting.
+    """
     if isinstance(da_source, pd.DataFrame):
         da_df = da_source
     else:
@@ -127,34 +171,66 @@ def load_census_rows_by_da(
         else:
             da_df = pd.read_csv(src)
 
-    da_list = da_df[da_column].dropna().astype(str).str.strip().unique().tolist()
+    return da_df[da_column].dropna().astype(str).str.strip().unique().tolist()
 
-    # --- 1b. Cache lookup --------------------------------------------------
-    census_data_path = Path(census_data_path)
+
+def _cache_paths(
+    census_data_path: Path,
+    da_list: list[str],
+) -> tuple[Path, Path]:
+    """Return the (parquet, missing-json) cache paths for a given DA selection.
+
+    The cache key is a 12-char MD5 over the sorted DAuid list, so different
+    selections get independent cache files sitting next to the source CSV.
+    """
     cache_key = hashlib.md5("|".join(sorted(da_list)).encode("utf-8")).hexdigest()[:12]
     cache_parquet = census_data_path.with_name(
         f"{census_data_path.stem}__da_{cache_key}.parquet"
     )
     cache_missing = cache_parquet.with_suffix(".missing.json")
+    return cache_parquet, cache_missing
 
-    if cache and cache_parquet.exists():
-        data = pd.read_parquet(cache_parquet)
-        missing = (
-            json.loads(cache_missing.read_text()) if cache_missing.exists() else []
-        )
-        print("\t\t--> Loaded census slice from the Parquet cache.")
-        return data, missing
 
-    # --- 2. Load the geo starting-row file ---------------------------------
-    # Small index (~20K rows for a province) mapping each geography to the
-    # 1-indexed line where its data block begins in the main census data file.
-    # Two CSV-specific points to handle:
-    #   * Encoding: like the rest of the StatCan release, latin-1 / ISO-8859-1.
-    #     Without this, CSD / CD names containing accented characters
-    #     (e.g. "Trois-Rivières", "Québec") would mojibake when read as UTF-8.
-    #   * Geo identifier as string: the matching column is a numeric-looking
-    #     identifier (DAuid like "35060001"). Reading it as int would drop any
-    #     leading zeros and silently break joins against ``da_list``.
+def _read_cache(
+    cache_parquet: Path,
+    cache_missing: Path,
+) -> tuple[pd.DataFrame, list[str]]:
+    """Load a previously-cached census slice and its sidecar missing list."""
+    data = pd.read_parquet(cache_parquet)
+    missing = json.loads(cache_missing.read_text()) if cache_missing.exists() else []
+    return data, missing
+
+
+def _write_cache(
+    data: pd.DataFrame,
+    missing: list[str],
+    cache_parquet: Path,
+    cache_missing: Path,
+) -> None:
+    """Persist the census slice to Parquet and the missing list to a JSON sidecar."""
+    data.to_parquet(cache_parquet, index=False)
+    cache_missing.write_text(json.dumps(missing))
+
+
+def _load_geo_index(
+    geo_starting_row_path: Union[str, Path],
+    geo_name_col: str,
+    line_number_col: str,
+) -> pd.DataFrame:
+    """Read the Geo_starting_row CSV and return it indexed by geo name.
+
+    The returned frame is sorted by ``line_number_col`` and gains a
+    ``_next_line`` column holding the starting line of the next geography —
+    together they form the [start, end) range for each geography's block.
+
+    Two CSV-specific points are handled here:
+      * Encoding: like the rest of the StatCan release, latin-1 / ISO-8859-1.
+        Without this, CSD / CD names with accented characters
+        (e.g. "Trois-Rivières", "Québec") mojibake when read as UTF-8.
+      * Geo identifier as string: the matching column is a numeric-looking
+        identifier (DAuid like "35060001"). Reading it as int would drop any
+        leading zeros and silently break joins against the requested DA list.
+    """
     geo = pd.read_csv(
         geo_starting_row_path,
         dtype={geo_name_col: str},
@@ -162,12 +238,21 @@ def load_census_rows_by_da(
     )
     geo[geo_name_col] = geo[geo_name_col].str.strip()
     geo = geo.sort_values(line_number_col).reset_index(drop=True)
-
-    # Starting line of the NEXT geography — defines the end of each slice.
     geo["_next_line"] = geo[line_number_col].shift(-1)
-    geo_by_name = geo.set_index(geo_name_col)
+    return geo.set_index(geo_name_col)
 
-    # --- 3. Resolve each DA to a [start, end) line range -------------------
+
+def _resolve_da_line_ranges(
+    da_list: list[str],
+    geo_by_name: pd.DataFrame,
+    line_number_col: str,
+) -> tuple[list[tuple[int, float]], list[str]]:
+    """Map each DAuid to its [start, end) line range in the census data file.
+
+    Returns a list of (start, end) ranges (end is ``float("inf")`` for the
+    last geography in the file) and a list of DAuids that were not found in
+    the geo index.
+    """
     ranges: list[tuple[int, float]] = []
     missing: list[str] = []
     for da in da_list:
@@ -178,30 +263,40 @@ def load_census_rows_by_da(
         nxt = geo_by_name.at[da, "_next_line"]
         end = int(nxt) if pd.notna(nxt) else float("inf")
         ranges.append((start, end))
+    return ranges, missing
 
-    if not ranges:
-        empty = pd.DataFrame()
-        if cache:
-            empty.to_parquet(cache_parquet, index=False)
-            cache_missing.write_text(json.dumps(missing))
-        return empty, missing
 
-    # Merge overlapping/adjacent ranges so membership checks stay cheap.
-    ranges.sort()
+def _merge_ranges(
+    ranges: list[tuple[int, float]],
+) -> tuple[list[float], list[float]]:
+    """Collapse overlapping / adjacent (start, end) ranges into sorted starts/ends.
+
+    Returned as two parallel lists so the skiprows predicate can binary-search
+    starts with ``bisect`` in O(log n) per row.
+    """
+    ranges = sorted(ranges)
     merged: list[list[float]] = [list(ranges[0])]
     for s, e in ranges[1:]:
         if s <= merged[-1][1]:
             merged[-1][1] = max(merged[-1][1], e)
         else:
             merged.append([s, e])
-
     starts = [r[0] for r in merged]
     ends = [r[1] for r in merged]
+    return starts, ends
 
-    # --- 4. Single-pass read with a skiprows predicate ---------------------
-    # ``skiprows`` callable receives 0-indexed row numbers (the header is row 0,
-    # i.e. line 1). A line number N (1-indexed) is kept iff it falls in one of
-    # the merged ranges.
+
+def _make_skiprows_predicate(
+    starts: list[float],
+    ends: list[float],
+) -> Callable[[Hashable], bool]:
+    """Build the ``skiprows`` callable for ``pd.read_csv``.
+
+    pandas passes 0-indexed row numbers (the header is row 0, i.e. line 1).
+    A line number N (1-indexed) is kept iff it falls in one of the merged
+    ranges; the bisect lookup keeps the per-row check O(log n).
+    """
+
     def should_skip(row_idx: Hashable) -> bool:
         idx = cast(int, row_idx)  # pandas passes int row indices for CSV files
         if idx == 0:
@@ -212,39 +307,57 @@ def load_census_rows_by_da(
             return True
         return not (starts[i] <= line_no < ends[i])
 
-    read_kwargs = {**DEFAULT_READ_CSV_KWARGS, **read_csv_kwargs}
-    data = pd.read_csv(census_data_path, skiprows=should_skip, **read_kwargs)
-    data = data.rename(columns=SYMBOL_RENAME)
+    return should_skip
 
-    # --- 4b. Postprocess CHARACTERISTIC_NAME -------------------------------
-    # CHARACTERISTIC_NAME is indented with two spaces per level to encode the
-    # hierarchy of the 2,631 published characteristics (e.g. "Total - Age groups"
-    # at depth 0, "0 to 14 years" at depth 1, "0 to 4 years" at depth 2). The
-    # whitespace is the ONLY signal of hierarchy in the file — there is no
-    # separate parent-id column.
-    #
-    # Downstream we want to pivot characteristics into columns and build derived
-    # features. Two problems arise if we keep the indented name:
-    #   * The same label appears at multiple depths (e.g. "English" shows up
-    #     under mother tongue, language at home, and language at work), so
-    #     pivoting on the raw name silently collides rows.
-    #   * Whitespace in column headers / labels is fragile — Excel exports,
-    #     joins, and string comparisons all tend to drop or corrupt it.
-    #
-    # The fix is to capture depth as its own integer column BEFORE stripping,
-    # then strip the name for use as a clean label. Pivots and feature lookups
-    # should still key off CHARACTERISTIC_ID (the stable 1..2631 identifier),
-    # with the cleaned name + depth attached only as metadata.
+
+def _read_census_slice(
+    census_data_path: Union[str, Path],
+    starts: list[float],
+    ends: list[float],
+    read_csv_kwargs: dict,
+) -> pd.DataFrame:
+    """Single-pass read of the census CSV, keeping only rows in the merged ranges.
+
+    Applies ``DEFAULT_READ_CSV_KWARGS`` first so caller-supplied kwargs win,
+    then renames the six duplicate ``SYMBOL`` columns so each one is bound to
+    its preceding count column (SYMBOL_C1, SYMBOL_C2, ...).
+    """
+    skiprows = _make_skiprows_predicate(starts, ends)
+    read_kwargs = {**DEFAULT_READ_CSV_KWARGS, **read_csv_kwargs}
+    data = pd.read_csv(census_data_path, skiprows=skiprows, **read_kwargs)
+    return data.rename(columns=SYMBOL_RENAME)
+
+
+def _add_characteristic_depth(data: pd.DataFrame) -> None:
+    """Add ``CHARACTERISTIC_DEPTH`` (Int8) derived from leading whitespace.
+
+    CHARACTERISTIC_NAME is indented with two spaces per level to encode the
+    hierarchy of the 2,631 published characteristics (e.g. "Total - Age groups"
+    at depth 0, "0 to 14 years" at depth 1, "0 to 4 years" at depth 2). The
+    whitespace is the ONLY signal of hierarchy in the file — there is no
+    separate parent-id column.
+
+    Downstream we want to pivot characteristics into columns and build derived
+    features. Two problems arise if we keep the indented name:
+      * The same label appears at multiple depths (e.g. "English" shows up
+        under mother tongue, language at home, and language at work), so
+        pivoting on the raw name silently collides rows.
+      * Whitespace in column headers / labels is fragile — Excel exports,
+        joins, and string comparisons all tend to drop or corrupt it.
+
+    Capturing depth as its own integer column BEFORE stripping the name lets
+    pivots and feature lookups key off CHARACTERISTIC_ID (the stable
+    1..2631 identifier) with the cleaned name + depth attached as metadata.
+
+    Also emits a ``UserWarning`` if any row has an odd leading-space count —
+    that would indicate either a StatCan format change or in-transit
+    corruption (e.g. an editor stripped a space).
+    """
     leading_spaces = (
         data["CHARACTERISTIC_NAME"].str.len()
         - data["CHARACTERISTIC_NAME"].str.lstrip().str.len()
     )
 
-    # Sanity check: indentation should always be a multiple of 2. An odd count
-    # would mean either the StatCan release changed its indent convention or the
-    # file was mangled in transit (e.g. an editor stripped a space). Warn —
-    # don't raise — so the load still completes but the user gets a chance to
-    # spot the corrupted CHARACTERISTIC_IDs and decide what to do.
     odd_mask = (leading_spaces % 2) != 0
     if odd_mask.any():
         bad_ids = data.loc[odd_mask, "CHARACTERISTIC_ID"].unique().tolist()
@@ -255,18 +368,28 @@ def load_census_rows_by_da(
 
     data["CHARACTERISTIC_DEPTH"] = (leading_spaces // 2).astype("Int8")
 
-    # --- 4c. Build PARENT_CHARACTERISTIC_ID --------------------------------
-    # The 2,631 characteristics form a tree, but the file only encodes the
-    # parent link implicitly (via indent depth). Walk the (id, depth) pairs in
-    # file order with a stack: when we see a row at depth d, its parent is the
-    # most recent row whose depth is < d. Pop the stack until the top has
-    # depth < d, record the top as the parent, then push the current row.
-    #
-    # The hierarchy is identical for every geography in the file (same 2,631
-    # characteristics in the same order), so we only need to compute the map
-    # once from any single geography's rows and broadcast it via .map().
+
+def _add_parent_characteristic_id(data: pd.DataFrame) -> None:
+    """Add ``PARENT_CHARACTERISTIC_ID`` (Int16, nullable) by walking the depth tree.
+
+    The 2,631 characteristics form a tree, but the file only encodes the
+    parent link implicitly via indent depth. Walk the (id, depth) pairs in
+    file order with a stack: when we see a row at depth d, its parent is the
+    most recent row whose depth is < d. Pop the stack until the top has
+    depth < d, record the top as the parent, then push the current row.
+
+    The hierarchy is identical for every geography in the file (same 2,631
+    characteristics in the same order), so we compute the map once from one
+    geography's rows and broadcast it via ``.map()``.
+
+    Requires ``CHARACTERISTIC_DEPTH`` to be present — call
+    ``_add_characteristic_depth`` first.
+    """
     first_geo = data["DGUID"].iloc[0]
-    sample = data.loc[data["DGUID"] == first_geo, ["CHARACTERISTIC_ID", "CHARACTERISTIC_DEPTH"]]
+    sample = data.loc[
+        data["DGUID"] == first_geo,
+        ["CHARACTERISTIC_ID", "CHARACTERISTIC_DEPTH"],
+    ]
     parent_map: dict[int, int] = {}
     stack: list[tuple[int, int]] = []  # (depth, characteristic_id)
     for cid, depth in zip(sample["CHARACTERISTIC_ID"], sample["CHARACTERISTIC_DEPTH"]):
@@ -277,19 +400,13 @@ def load_census_rows_by_da(
             parent_map[cid_i] = stack[-1][1]
         stack.append((depth_i, cid_i))
 
+    # `.map(dict)` works at runtime but the pandas stubs only declare Callable
+    # overloads — wrap with `dict.get` so the call is unambiguously a Callable.
+    # Missing keys (depth-0 rows with no parent) come back as None, which the
+    # nullable Int16 cast then promotes to <NA>.
     data["PARENT_CHARACTERISTIC_ID"] = (
-        data["CHARACTERISTIC_ID"].map(parent_map).astype("Int16")
+        data["CHARACTERISTIC_ID"].map(parent_map.get).astype("Int16")
     )
-
-    data["CHARACTERISTIC_NAME"] = data["CHARACTERISTIC_NAME"].str.strip()
-
-    print("\t\t--> Loaded census slice from the CSV file.")
-
-    if cache:
-        data.to_parquet(cache_parquet, index=False)
-        cache_missing.write_text(json.dumps(missing))
-
-    return data, missing
 
 
 # =============================================================================
