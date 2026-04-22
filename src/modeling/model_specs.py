@@ -17,6 +17,8 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier
 
+from src.modeling.nn_model import TabularNNClassifier
+
 ModelSpec = tuple[str, object, bool]
 
 
@@ -27,7 +29,7 @@ def build_default_model_specs(
     use_mild_weights: bool,
 ) -> list[ModelSpec]:
     """
-    Return the default 5-model baseline set.
+    Return the default baseline model specifications.
 
     Parameters
     ----------
@@ -37,36 +39,83 @@ def build_default_model_specs(
         Class-imbalance weight for XGBoost (typically ``sqrt(n_neg / n_pos)``).
         Only applied when ``use_mild_weights=True``.
     use_mild_weights
-        If True, pass ``scale_pos_weight`` to XGBoost to partially compensate
-        for class imbalance without over-correcting.
+        Master switch for mild class-imbalance handling.
+
+        Conceptually, imbalanced data can make a model focus too much on the
+        majority negative class because negative examples are far more common.
+        Turning this flag on tells supported models to care more about positive
+        examples, but not as aggressively as a full ``n_neg / n_pos`` reweight.
+
+        When ``True``:
+        - XGBoost receives ``scale_pos_weight=xgb_scale_pos_weight``.
+        - LightGBM / LogisticRegression / DecisionTree receive
+          ``class_weight="balanced"``.
+        - CatBoost receives ``auto_class_weights="SqrtBalanced"``.
+        - The commented NN example mirrors this same "mild correction" idea via
+          ``pos_weight_mode="sqrt"``.
+
+        When ``False``:
+        - no extra class weighting is applied;
+        - models train with their default loss weighting;
+        - the commented NN equivalent would be ``pos_weight_mode="none"``.
+
+    Returns
+    -------
+    list[ModelSpec]
+        List of ``(model_name, model_object, uses_filled)`` tuples.
+
+        The third value, ``uses_filled``, is a preprocessing instruction for
+        the pipeline rather than a model hyperparameter:
+        - ``True``: pass the imputed/"filled" feature matrix to the model.
+        - ``False``: pass the raw matrix and let the model handle missing values.
     """
+    # Tuned for imbalanced tabular data (~6-7% positive rate, ~500k rows,
+    # ~100 features). PR-AUC is the primary metric, so defaults add regularisation
+    # (min_child_samples/min_child_weight, L1/L2) and, when ``use_mild_weights``
+    # is on, mild class-imbalance correction consistent with the NN wrapper.
     xgb_kwargs: dict[str, object] = {}
     if use_mild_weights:
         xgb_kwargs["scale_pos_weight"] = xgb_scale_pos_weight
+
+    class_weight = "balanced" if use_mild_weights else None
 
     return [
         (
             "LightGBM",
             lgb.LGBMClassifier(
-                n_estimators=300,
+                n_estimators=500,
                 learning_rate=0.05,
-                num_leaves=31,
+                num_leaves=63,
+                max_depth=-1,
+                min_child_samples=50,
+                subsample=0.8,
+                subsample_freq=1,
+                colsample_bytree=0.8,
+                reg_alpha=0.1,
+                reg_lambda=0.1,
+                class_weight=class_weight,
                 random_state=random_state,
                 n_jobs=-1,
+                verbose=-1,
             ),
             True,
         ),
         (
             "XGBoost",
             xgb.XGBClassifier(
-                n_estimators=300,
+                n_estimators=500,
                 learning_rate=0.05,
                 max_depth=6,
+                min_child_weight=5,
+                gamma=0.1,
                 subsample=0.8,
                 colsample_bytree=0.8,
+                reg_alpha=0.1,
+                reg_lambda=1.0,
                 random_state=random_state,
                 n_jobs=-1,
-                eval_metric="logloss",
+                eval_metric="aucpr",
+                tree_method="hist",
                 **xgb_kwargs,
             ),
             True,
@@ -74,10 +123,13 @@ def build_default_model_specs(
         (
             "CatBoost",
             CatBoostClassifier(
-                iterations=300,
+                iterations=500,
                 learning_rate=0.05,
                 depth=6,
+                l2_leaf_reg=3.0,
+                auto_class_weights="SqrtBalanced" if use_mild_weights else None,
                 loss_function="Logloss",
+                eval_metric="PRAUC",
                 random_seed=random_state,
                 verbose=False,
             ),
@@ -91,7 +143,9 @@ def build_default_model_specs(
                     (
                         "clf",
                         LogisticRegression(
+                            C=0.5,
                             max_iter=2000,
+                            class_weight=class_weight,
                             random_state=random_state,
                             solver="lbfgs",
                         ),
@@ -102,7 +156,34 @@ def build_default_model_specs(
         ),
         (
             "DecisionTree",
-            DecisionTreeClassifier(max_depth=8, random_state=random_state),
+            DecisionTreeClassifier(
+                max_depth=10,
+                min_samples_leaf=50,
+                min_samples_split=100,
+                class_weight=class_weight,
+                random_state=random_state,
+            ),
             True,
         ),
+        # (
+        #     "NeuralNet",
+        #     TabularNNClassifier(
+        #         hidden_dim=256,
+        #         n_blocks=4,
+        #         dropout_rate=0.3,
+        #         lr=1e-3,
+        #         weight_decay=1e-4,
+        #         batch_size=512,
+        #         max_epochs=200,
+        #         patience=20,
+        #         val_fraction=0.15,
+        #         pos_weight_mode="sqrt",  # mild positive-class upweighting;
+        #                                  # "linear" = stronger full correction,
+        #                                  # "none" = no class weighting
+        #         random_state=random_state,
+        #         device="auto",
+        #         verbose=False,
+        #     ),
+        #     True,  # uses_filled=True — NN must receive imputed data (NaN in tensors propagates)
+        # ),
     ]

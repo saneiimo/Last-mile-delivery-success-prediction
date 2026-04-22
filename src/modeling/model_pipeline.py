@@ -684,7 +684,15 @@ def _train_single_model(
                 print(f"[{model_name}] cache hit: loaded fitted model artifact.")
 
     if not cache_hit:
-        model.fit(X_train, y_train)
+        if print_progress:
+            print(f"[{model_name}] cache miss: fitting model...", flush=True)
+        # Pass val data when the model accepts it (e.g. TabularNNClassifier
+        # uses it for early stopping).  Fall back silently for models that
+        # don't support the kwargs.
+        try:
+            model.fit(X_train, y_train, X_val=X_val, y_val=_y_val)
+        except (TypeError, ValueError):
+            model.fit(X_train, y_train)
         if use_model_cache:
             save_cached_model(
                 model=model,
@@ -693,7 +701,7 @@ def _train_single_model(
                 signature=signature,
             )
         if print_progress:
-            print(f"[{model_name}] cache miss: trained and saved model artifact.")
+            print(f"[{model_name}] done. Model artifact saved.", flush=True)
 
     train_proba: np.ndarray = model.predict_proba(X_train)[:, 1]
     val_proba: np.ndarray = model.predict_proba(X_val)[:, 1]
