@@ -1,8 +1,10 @@
 """Feature engineering utilities for customer attempt classification."""
 
 import pandas as pd
-import holidays
+import holidays  # pyright: ignore[reportMissingImports]
 import numpy as np
+from astral import LocationInfo  # pyright: ignore[reportMissingImports]
+from astral.sun import sun  # pyright: ignore[reportMissingImports]
 from src.config.config import EVENT_DATETIME_FORMAT
 
 _DOW_DUMMY_PREFIX = "is"
@@ -31,7 +33,7 @@ def add_time_features(df: pd.DataFrame) -> pd.DataFrame:
         df["event_datetime"].dt.hour * 60 + df["event_datetime"].dt.minute
     )
     # 15-minute bin numbers
-    df['event_15minute_bin'] = df['event_minute'] // 15
+    df["event_15minute_bin"] = df["event_minute"] // 15
     # angle = 2 * np.pi * df["event_minute"] / 1440.0
     # df["event_minute_sin"] = np.sin(angle)
     # df["event_minute_cos"] = np.cos(angle)
@@ -55,9 +57,15 @@ def add_holiday_flags(
     # If function is run on before parsing the address data using Canada Post address ranges
     # `prov` is the province name matched based on the Canada post data, which doesn't have
     # null values, but `province` which is in the original dataframe contains some missings rows
-    province_col = "province" if "prov" not in out.columns else "prov"
+    province_col = (
+        province_col
+        if province_col in out.columns
+        else ("prov" if "prov" in out.columns else "province")
+    )
     # Normalize datetime and province values.
-    event_date = pd.to_datetime(out[datetime_col], errors="coerce").dt.date
+    if not pd.api.types.is_datetime64_any_dtype(out[datetime_col]):
+        out[datetime_col] = pd.to_datetime(out[datetime_col], errors="coerce")
+    event_date = out[datetime_col].dt.date
     province_code = out[province_col].astype(str).str.strip().str.upper()
 
     # Build calendars only for years that exist in the data.
@@ -87,4 +95,124 @@ def add_holiday_flags(
         dtype="Int64",  # keeps 0/1 and supports missing values
     )
 
+    return out
+
+
+def add_days_to_nearest_holiday(
+    df: pd.DataFrame,
+    datetime_col: str = "event_datetime",
+    province_col: str = "prov",
+    copy_df: bool = True,
+) -> pd.DataFrame:
+    """Add distance-to-nearest federal and provincial holiday features."""
+    out = df.copy() if copy_df else df
+    province_col = (
+        province_col
+        if province_col in out.columns
+        else ("prov" if "prov" in out.columns else "province")
+    )
+    if not pd.api.types.is_datetime64_any_dtype(out[datetime_col]):
+        out[datetime_col] = pd.to_datetime(out[datetime_col], errors="coerce")
+    event_date = out[datetime_col].dt.date
+    province_code = out[province_col].astype(str).str.strip().str.upper()
+
+    years = sorted(event_date.dropna().map(lambda x: x.year).unique().tolist())
+    unique_dates = sorted(event_date.dropna().unique().tolist())
+    if len(unique_dates) == 0:
+        out["days_to_nearest_fed_holiday"] = pd.array([pd.NA] * len(out), dtype="Int32")
+        out["days_to_nearest_prov_holiday"] = pd.array(
+            [pd.NA] * len(out), dtype="Int32"
+        )
+        return out
+
+    # Federal calendar (shared across rows) and per-province calendars (row-specific).
+    fed_cal = holidays.CA(years=years, categories="government")
+    prov_cals = {}
+    for prov in province_code.dropna().unique():
+        try:
+            prov_cals[prov] = holidays.CA(subdiv=prov, years=years)
+        except Exception:
+            prov_cals[prov] = set()
+
+    fed_arr = np.array(
+        sorted(pd.Timestamp(d).date() for d in fed_cal.keys()), dtype="datetime64[D]"
+    )
+    if fed_arr.size == 0:
+        fed_date_to_dist = {d: pd.NA for d in unique_dates}
+    else:
+        fed_date_to_dist = {}
+        for d in unique_dates:
+            diffs = np.abs(fed_arr - np.datetime64(d))
+            fed_date_to_dist[d] = int(diffs.min().astype("timedelta64[D]").astype(int))
+
+    # Build per-province distance maps so we only compute each province/date combination once.
+    prov_date_to_dist = {}
+    for prov, cal in prov_cals.items():
+        holiday_dates = sorted(pd.Timestamp(d).date() for d in cal.keys())
+        holiday_arr = np.array(holiday_dates, dtype="datetime64[D]")
+        if holiday_arr.size == 0:
+            prov_date_to_dist[prov] = {d: pd.NA for d in unique_dates}
+            continue
+        prov_date_to_dist[prov] = {}
+        for d in unique_dates:
+            diffs = np.abs(holiday_arr - np.datetime64(d))
+            prov_date_to_dist[prov][d] = int(
+                diffs.min().astype("timedelta64[D]").astype(int)
+            )
+
+    out["days_to_nearest_fed_holiday"] = pd.array(
+        [pd.NA if pd.isna(d) else fed_date_to_dist.get(d, pd.NA) for d in event_date],
+        dtype="Int32",
+    )
+    out["days_to_nearest_prov_holiday"] = pd.array(
+        [
+            (
+                pd.NA
+                if (pd.isna(d) or pd.isna(p))
+                else prov_date_to_dist.get(p, {}).get(d, pd.NA)
+            )
+            for d, p in zip(event_date, province_code)
+        ],
+        dtype="Int32",
+    )
+    return out
+
+
+def add_sun_time_features(
+    df: pd.DataFrame,
+    datetime_col: str = "event_datetime",
+    city: str = "Toronto",
+    region: str = "Canada",
+    timezone: str = "America/Toronto",
+    latitude: float = 43.6532,
+    longitude: float = -79.3832,
+    copy_df: bool = True,
+) -> pd.DataFrame:
+    """Add sunrise/sunset based features including minutes-after-sunrise."""
+    out = df.copy() if copy_df else df
+    if not pd.api.types.is_datetime64_any_dtype(out[datetime_col]):
+        out[datetime_col] = pd.to_datetime(out[datetime_col], errors="coerce")
+    out["date"] = out[datetime_col].dt.normalize()
+
+    location = LocationInfo(city, region, timezone, latitude, longitude)
+    unique_dates = sorted(out["date"].dt.date.dropna().unique())
+
+    sun_rows = []
+    for d in unique_dates:
+        s = sun(location.observer, date=d, tzinfo=location.timezone)
+        sun_rows.append(
+            {
+                "date": pd.Timestamp(d),
+                "sunrise": pd.Timestamp(s["sunrise"]).tz_localize(None),
+                "sunset": pd.Timestamp(s["sunset"]).tz_localize(None),
+            }
+        )
+
+    sun_df = pd.DataFrame(sun_rows)
+    out = out.merge(sun_df, on="date", how="left")
+    out["minutes_after_sunrise"] = (
+        out[datetime_col] - out["sunrise"]
+    ).dt.total_seconds() / 60.0
+    out["is_before_sunrise"] = (out[datetime_col] < out["sunrise"]).astype("int8")
+    out["is_after_sunset"] = (out[datetime_col] > out["sunset"]).astype("int8")
     return out
