@@ -43,7 +43,6 @@ DEFAULT_COLS_TO_DROP = [
 
 
 @dataclass
-@dataclass
 class AMLJobConfig:
     """Single place for AutoML inputs, infra settings, and limits.
     
