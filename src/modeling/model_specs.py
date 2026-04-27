@@ -154,17 +154,17 @@ def build_default_model_specs(
             ),
             True,
         ),
-        (
-            "DecisionTree",
-            DecisionTreeClassifier(
-                max_depth=10,
-                min_samples_leaf=50,
-                min_samples_split=100,
-                class_weight=class_weight,
-                random_state=random_state,
-            ),
-            True,
-        ),
+        # (
+        #     "DecisionTree",
+        #     DecisionTreeClassifier(
+        #         max_depth=10,
+        #         min_samples_leaf=50,
+        #         min_samples_split=100,
+        #         class_weight=class_weight,
+        #         random_state=random_state,
+        #     ),
+        #     True,
+        # ),
         # (
         #     "NeuralNet",
         #     TabularNNClassifier(
