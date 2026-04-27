@@ -45,7 +45,6 @@ desktop.ini
 data/
 
 # Optional: database/cache artifacts
-artifacts/
 *.db
 *.sqlite
 *.parquet
