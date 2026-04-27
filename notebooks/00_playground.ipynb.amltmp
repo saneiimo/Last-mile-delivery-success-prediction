@@ -23,17 +23,17 @@
       "outputs": [
         {
           "output_type": "execute_result",
-          "execution_count": 1,
+          "execution_count": 18,
           "data": {
-            "text/plain": "269"
+            "text/plain": "1945"
           },
           "metadata": {}
         }
       ],
-      "execution_count": 1,
+      "execution_count": 18,
       "metadata": {
         "gather": {
-          "logged": 1777143017101
+          "logged": 1777312253060
         }
       }
     },
@@ -65,11 +65,15 @@
         {
           "output_type": "stream",
           "name": "stdout",
-          "text": "Loaded checkpoint from C:\\Users\\san_m\\OneDrive - University of Toronto\\Purolator\\Codes\\data\\processed\\df_loaded.parquet\n(3492358, 34)\n"
+          "text": "Loaded checkpoint from /mnt/batch/tasks/shared/LS_root/mounts/clusters/machinelearning-instance/code/Users/mostafa.saneii/Last-mile-delivery-success-prediction/data/processed/df_loaded.parquet\n(3492358, 34)\n"
         }
       ],
-      "execution_count": 4,
-      "metadata": {}
+      "execution_count": 2,
+      "metadata": {
+        "gather": {
+          "logged": 1777311571584
+        }
+      }
     },
     {
       "cell_type": "code",
@@ -231,10 +235,10 @@
           "text": "Loaded checkpoint from /mnt/batch/tasks/shared/LS_root/mounts/clusters/machinelearning-instance/code/Users/mostafa.saneii/Last-mile-delivery-success-prediction/data/processed/df_deduped_census.parquet\n"
         }
       ],
-      "execution_count": 2,
+      "execution_count": 19,
       "metadata": {
         "gather": {
-          "logged": 1777143253275
+          "logged": 1777312269152
         }
       }
     },
@@ -284,17 +288,17 @@
       "outputs": [
         {
           "output_type": "execute_result",
-          "execution_count": 3,
+          "execution_count": 20,
           "data": {
-            "text/plain": "30"
+            "text/plain": "0"
           },
           "metadata": {}
         }
       ],
-      "execution_count": 3,
+      "execution_count": 20,
       "metadata": {
         "gather": {
-          "logged": 1777143255262
+          "logged": 1777312269615
         }
       }
     },
@@ -332,30 +336,30 @@
           "text": "86598\nifFailed_dlvry\n0.0    971687\n1.0    118469\nName: count, dtype: int64\n"
         }
       ],
-      "execution_count": 4,
+      "execution_count": 21,
       "metadata": {
         "gather": {
-          "logged": 1776885770889
+          "logged": 1777312269880
         }
       }
     },
     {
       "cell_type": "code",
       "source": [
-        "df = df.dropna(subset=census_features)\n",
+        "df = df.dropna(subset=sub_ftrs)\n",
         "print(df['ifFailed_dlvry'].value_counts())"
       ],
       "outputs": [
         {
           "output_type": "stream",
           "name": "stdout",
-          "text": "ifFailed_dlvry\n0.0    888865\n1.0    114693\nName: count, dtype: int64\n"
+          "text": "ifFailed_dlvry\n0.0    947364\n1.0    117720\nName: count, dtype: int64\n"
         }
       ],
-      "execution_count": 5,
+      "execution_count": 22,
       "metadata": {
         "gather": {
-          "logged": 1776885776131
+          "logged": 1777312274172
         }
       }
     },
@@ -391,10 +395,10 @@
         "df = df[cols]"
       ],
       "outputs": [],
-      "execution_count": 6,
+      "execution_count": 23,
       "metadata": {
         "gather": {
-          "logged": 1776883025342
+          "logged": 1777312278708
         }
       }
     },
@@ -415,32 +419,10 @@
         "    )"
       ],
       "outputs": [],
-      "execution_count": 4,
+      "execution_count": 7,
       "metadata": {
         "gather": {
-          "logged": 1777143275553
-        }
-      }
-    },
-    {
-      "cell_type": "code",
-      "source": [
-        "frames.keys()"
-      ],
-      "outputs": [
-        {
-          "output_type": "execute_result",
-          "execution_count": 17,
-          "data": {
-            "text/plain": "dict_keys(['train_df', 'valid_df', 'test_df', 'train_df_f', 'valid_df_f', 'test_df_f', 'imputation_values'])"
-          },
-          "metadata": {}
-        }
-      ],
-      "execution_count": 17,
-      "metadata": {
-        "gather": {
-          "logged": 1776886359971
+          "logged": 1777310579946
         }
       }
     },
@@ -513,7 +495,7 @@
         "    'if_attempted', 'route_progress_ratio', 'event_15minute_bin',\n",
         "    'is_Monday', 'is_Tuesday', 'is_Wednesday', 'is_Thursday',\n",
         "    'log_route_daily_load',\n",
-        "    ] + logit_cols + se_cols + log_count_cols + list(census_features)\n",
+        "    ] + logit_cols + se_cols + log_count_cols + list(sub_ftrs)\n",
         "    \n",
         "missing = [c for c in features if c not in df.columns]\n",
         "if missing:\n",
@@ -527,17 +509,17 @@
       "outputs": [
         {
           "output_type": "execute_result",
-          "execution_count": 5,
+          "execution_count": 24,
           "data": {
             "text/plain": "0"
           },
           "metadata": {}
         }
       ],
-      "execution_count": 5,
+      "execution_count": 24,
       "metadata": {
         "gather": {
-          "logged": 1777143284605
+          "logged": 1777312285098
         }
       }
     },
@@ -549,11 +531,103 @@
         "# # → open http://127.0.0.1:8000\n",
         "# When done:\n",
         "# server.should_exit = True\n",
-        "\n"
+        "\n",
+        "from src.visualization.route_viewer import serve_dashboard\n",
+        "\n",
+        "server = serve_dashboard(df, features, delivery_labels, failed_labels, rate_labels)\n",
+        "# open http://127.0.0.1:8000\n",
+        "\n",
+        "# Keep the main thread alive so the daemon server thread stays running.\n",
+        "# Press Ctrl-C to stop.\n",
+        "try:\n",
+        "    while not server.should_exit:\n",
+        "        import time as _time\n",
+        "\n",
+        "        _time.sleep(1)\n",
+        "except KeyboardInterrupt:\n",
+        "    server.should_exit = True\n",
+        "    print(\"\\n[dashboard] Server stopped.\")\n"
       ],
-      "outputs": [],
-      "execution_count": null,
-      "metadata": {}
+      "outputs": [
+        {
+          "output_type": "stream",
+          "name": "stdout",
+          "text": "\n[dashboard] Server stopped.\n"
+        }
+      ],
+      "execution_count": 8,
+      "metadata": {
+        "gather": {
+          "logged": 1777311888155
+        }
+      }
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "# Cell 1: start dashboard on all interfaces (cloud-safe)\n",
+        "from src.visualization.route_viewer import serve_dashboard\n",
+        "\n",
+        "server = serve_dashboard(\n",
+        "    df=df,                      # your prepared dataframe\n",
+        "    features=features,          # your feature list\n",
+        "    delivery_labels=delivery_labels,\n",
+        "    failed_labels=failed_labels,\n",
+        "    rate_labels=rate_labels,\n",
+        "    host=\"0.0.0.0\",\n",
+        "    port=8000,\n",
+        ")"
+      ],
+      "outputs": [
+        {
+          "output_type": "stream",
+          "name": "stdout",
+          "text": "[dashboard] Training models (or loading from cache)…\n[LightGBM] cache hit: loaded fitted model artifact.\n[XGBoost] cache hit: loaded fitted model artifact.\n[CatBoost] cache hit: loaded fitted model artifact.\n[LogisticRegression] cache hit: loaded fitted model artifact.\n\nModel cache status:\nLightGBM              hit\nXGBoost               hit\nCatBoost              hit\nLogisticRegression    hit\ndtype: object\n[dashboard] Building UI frame…\n[dashboard] Building filter options…\n"
+        },
+        {
+          "output_type": "stream",
+          "name": "stderr",
+          "text": "ERROR:    [Errno 98] error while attempting to bind on address ('0.0.0.0', 8000): address already in use\n"
+        }
+      ],
+      "execution_count": 25,
+      "metadata": {
+        "gather": {
+          "logged": 1777312337628
+        }
+      }
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "# Cell 2: build clickable Azure ML proxy URL for the same port\n",
+        "from IPython.display import HTML, display\n",
+        "import os\n",
+        "\n",
+        "port = 8000\n",
+        "base = os.environ.get(\"AZUREML_NOTEBOOKS_HOST\") or os.environ.get(\"VSCODE_PROXY_URI\")\n",
+        "\n",
+        "if base:\n",
+        "    # base usually looks like \".../{port}/\"\n",
+        "    url = base.replace(\"{port}\", str(port)).rstrip(\"/\") + \"/\"\n",
+        "    display(HTML(f'<a href=\"{url}\" target=\"_blank\">Open dashboard</a><br><code>{url}</code>'))\n",
+        "else:\n",
+        "    print(\"Could not auto-detect proxy base URL.\")\n",
+        "    print(\"Open the Azure ML 'Ports' panel and use the forwarded link for port 8000.\")"
+      ],
+      "outputs": [
+        {
+          "output_type": "stream",
+          "name": "stdout",
+          "text": "Could not auto-detect proxy base URL.\nOpen the Azure ML 'Ports' panel and use the forwarded link for port 8000.\n"
+        }
+      ],
+      "execution_count": 26,
+      "metadata": {
+        "gather": {
+          "logged": 1777312351991
+        }
+      }
     },
     {
       "cell_type": "code",
