@@ -49,6 +49,7 @@ def run_automl_from_parquets(config: AMLJobConfig) -> dict[str, object]:
     automl_job = build_automl_classification_job(
         train_asset_path=asset_path_by_split["train"],
         valid_asset_path=asset_path_by_split["valid"],
+        test_asset_path=asset_path_by_split.get("test"),  # .get() safely returns   None if missing
         compute_name=config.compute_name,
         experiment_name=config.experiment_name,
         target_column_name=config.target_column,
@@ -56,6 +57,7 @@ def run_automl_from_parquets(config: AMLJobConfig) -> dict[str, object]:
         timeout_minutes=config.timeout_minutes,
         trial_timeout_minutes=config.trial_timeout_minutes,
         max_trials=config.max_trials,
+        include_test_data=config.include_test_data,        # ← pass the toggle
     )
 
     returned_job = ml_client.jobs.create_or_update(automl_job)

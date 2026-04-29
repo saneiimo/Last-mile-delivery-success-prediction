@@ -101,6 +101,7 @@ def build_automl_classification_job(
     *,
     train_asset_path: str,
     valid_asset_path: str,
+    test_asset_path: str | None = None,   # ← add this
     compute_name: str,
     experiment_name: str,
     target_column_name: str,
@@ -108,16 +109,43 @@ def build_automl_classification_job(
     timeout_minutes: int,
     trial_timeout_minutes: int,
     max_trials: int,
+    include_test_data: bool = True,        # ← add this
 ):
-    """Build configured AutoML classification job object."""
+    """Build configured AutoML classification job object.
+
+    Args:
+        train_asset_path: azureml:<name>:<version> path for training MLTable.
+        valid_asset_path: azureml:<name>:<version> path for validation MLTable.
+        test_asset_path: azureml:<name>:<version> path for test MLTable.
+            Required when include_test_data=True.
+        compute_name: Name of the AML compute cluster to run the job on.
+        experiment_name: Display name for the experiment in Azure ML Studio.
+        target_column_name: Column to predict.
+        primary_metric: Metric to optimise across trials.
+        timeout_minutes: Total wall-clock budget for the entire AutoML job.
+        trial_timeout_minutes: Per-trial time limit.
+        max_trials: Maximum number of model trials to attempt.
+        include_test_data: If True (default), pass test_asset_path to AutoML
+            so the best model is evaluated on the held-out test set and test
+            metrics appear in Studio alongside validation metrics.
+            Set to False to skip test evaluation entirely.
+    """
     train_data = Input(type=AssetTypes.MLTABLE, path=train_asset_path)
     valid_data = Input(type=AssetTypes.MLTABLE, path=valid_asset_path)
+
+    # Only materialise the test input when the toggle is on
+    test_data = (
+        Input(type=AssetTypes.MLTABLE, path=test_asset_path)
+        if include_test_data and test_asset_path
+        else None
+    )
 
     job = classification(
         compute=compute_name,
         experiment_name=experiment_name,
         training_data=train_data,
         validation_data=valid_data,
+        test_data=test_data,              # None is safely ignored by the SDK
         target_column_name=target_column_name,
         primary_metric=primary_metric,
         n_cross_validations=None,

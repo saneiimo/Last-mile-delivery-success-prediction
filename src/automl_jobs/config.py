@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from src.config.paths import PROCESSED_DIR
+from pathlib import Path
+
 
 
 DEFAULT_COLS_TO_DROP = [
@@ -44,7 +46,13 @@ DEFAULT_COLS_TO_DROP = [
 
 @dataclass
 class AMLJobConfig:
-    """Single place for AutoML inputs, infra settings, and limits."""
+    """Single place for AutoML inputs, infra settings, and limits.
+    
+    Set include_test_data=False to skip test set evaluation and only
+    report validation metrics across trials.
+    """
+
+
 
     processed_dir: Path = PROCESSED_DIR
 
@@ -78,6 +86,13 @@ class AMLJobConfig:
     max_trials: int = 20
 
     primary_metric: str = "average_precision_score_weighted"
+    
+    include_test_data: bool = True
+    """If True, the best AutoML model is evaluated on the held-out test set.
+    Both validation and test metrics will appear in Azure ML Studio.
+    Set to False to skip test evaluation (e.g. during quick exploratory runs)."""
+
+    aml_outputs_dir: Path = field(default_factory=lambda: PROCESSED_DIR.parent.parent / "AML_outputs")
 
     def parquet_path_by_split(self) -> dict[str, Path]:
         """Return absolute parquet paths from processed_dir + file names."""
