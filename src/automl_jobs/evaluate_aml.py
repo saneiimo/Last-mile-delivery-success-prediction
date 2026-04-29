@@ -252,9 +252,12 @@ def _build_model_store(
         # P(class=0)/P(class=1) — column 1 is failure probability.
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", category=UserWarning)
-            train_proba = pipeline.predict_proba(X_train)[:, 1]
-            val_proba = pipeline.predict_proba(X_val)[:, 1]
-            test_proba = pipeline.predict_proba(X_test)[:, 1]
+            # AutoML pipelines return either a numpy array or a 2-column
+            # DataFrame; coerce to ndarray so positional [:, 1] always works.
+            train_proba = np.asarray(pipeline.predict_proba(X_train))[:, 1]
+            val_proba = np.asarray(pipeline.predict_proba(X_val))[:, 1]
+            test_proba = np.asarray(pipeline.predict_proba(X_test))[:, 1]
+
 
         models_out[model_name] = {
             "model": pipeline,
