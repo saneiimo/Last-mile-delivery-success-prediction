@@ -56,11 +56,13 @@ def test_add_days_to_nearest_holiday_datetime_input():
     qc_cal = holidays.CA(subdiv="QC", years=years)
     on_cal = holidays.CA(subdiv="ON", years=years)
 
-    expected_fed = [
-        _distance_to_calendar(d, fed_cal) for d in event_date
-    ]
+    expected_fed = [_distance_to_calendar(d, fed_cal) for d in event_date]
     expected_prov = [
-        _distance_to_calendar(d, on_cal) if p == "ON" else _distance_to_calendar(d, qc_cal)
+        (
+            _distance_to_calendar(d, on_cal)
+            if p == "ON"
+            else _distance_to_calendar(d, qc_cal)
+        )
         for d, p in zip(event_date, out["prov"])
     ]
 
