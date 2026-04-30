@@ -35,6 +35,7 @@ def serve_dashboard(
     failed_labels: list[str],
     rate_labels: list[str],
     use_mild_weights: bool = False,
+    strict_cache: bool = False,
     *,
     host: str = "127.0.0.1",
     port: int = 8000,
