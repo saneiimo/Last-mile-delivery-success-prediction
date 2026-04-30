@@ -33,7 +33,7 @@
       "execution_count": 1,
       "metadata": {
         "gather": {
-          "logged": 1777565185933
+          "logged": 1777585052557
         }
       }
     },
@@ -235,10 +235,10 @@
           "text": "Loaded checkpoint from /mnt/batch/tasks/shared/LS_root/mounts/clusters/machinelearning-instance/code/Users/mostafa.saneii/Last-mile-delivery-success-prediction/data/processed/df_deduped_census.parquet\n"
         }
       ],
-      "execution_count": 2,
+      "execution_count": 3,
       "metadata": {
         "gather": {
-          "logged": 1777565286246
+          "logged": 1777585071901
         }
       }
     },
@@ -261,28 +261,19 @@
       "outputs": [
         {
           "output_type": "execute_result",
-          "execution_count": 3,
+          "execution_count": 2,
           "data": {
-            "text/plain": "50"
+            "text/plain": "30"
           },
           "metadata": {}
         }
       ],
-      "execution_count": 3,
+      "execution_count": 2,
       "metadata": {
         "gather": {
-          "logged": 1777565290876
+          "logged": 1777585059534
         }
       }
-    },
-    {
-      "cell_type": "code",
-      "source": [
-        "#df[df['city'].eq('MISSISSAUGAWNELLEVUE')]"
-      ],
-      "outputs": [],
-      "execution_count": 5,
-      "metadata": {}
     },
     {
       "cell_type": "code",
@@ -307,13 +298,13 @@
         {
           "output_type": "stream",
           "name": "stdout",
-          "text": "86598\n0.0    971687\n1.0    118469\nName: ifFailed_dlvry, dtype: int64\n"
+          "text": "86598\nifFailed_dlvry\n0.0    971687\n1.0    118469\nName: count, dtype: int64\n"
         }
       ],
       "execution_count": 4,
       "metadata": {
         "gather": {
-          "logged": 1777565294741
+          "logged": 1777585076146
         }
       }
     },
@@ -327,13 +318,13 @@
         {
           "output_type": "stream",
           "name": "stdout",
-          "text": "0.0    947364\n1.0    117720\nName: ifFailed_dlvry, dtype: int64\n"
+          "text": "ifFailed_dlvry\n0.0    947364\n1.0    117720\nName: count, dtype: int64\n"
         }
       ],
       "execution_count": 5,
       "metadata": {
         "gather": {
-          "logged": 1777565300679
+          "logged": 1777585080546
         }
       }
     },
@@ -363,7 +354,7 @@
       "execution_count": 6,
       "metadata": {
         "gather": {
-          "logged": 1777565301886
+          "logged": 1777585084087
         }
       }
     },
@@ -387,7 +378,7 @@
       "execution_count": 7,
       "metadata": {
         "gather": {
-          "logged": 1777565410848
+          "logged": 1777585094987
         }
       }
     },
@@ -462,7 +453,7 @@
         "features = [\n",
         "    'if_attempted', 'route_progress_ratio', 'event_minute', #'event_15minute_bin',\n",
         "    'is_Monday', 'is_Tuesday', 'is_Wednesday', 'is_Thursday',\n",
-        "    'log_route_daily_load', 'seq_num',\n",
+        "    'route_daily_load', 'seq_num',\n",
         "    ] + ftrs + list(sub_ftrs) #+ logit_cols + se_cols + log_count_cols + list(sub_ftrs)\n",
         "    \n",
         "missing = [c for c in features if c not in df.columns]\n",
@@ -477,17 +468,17 @@
       "outputs": [
         {
           "output_type": "execute_result",
-          "execution_count": 12,
+          "execution_count": 8,
           "data": {
-            "text/plain": "1952"
+            "text/plain": "20"
           },
           "metadata": {}
         }
       ],
-      "execution_count": 12,
+      "execution_count": 8,
       "metadata": {
         "gather": {
-          "logged": 1777566153515
+          "logged": 1777585096654
         }
       }
     },
@@ -509,6 +500,7 @@
         "    failed_labels,\n",
         "    rate_labels,\n",
         "    use_mild_weights=False,\n",
+        "    strict_cache=True,\n",
         "    host=\"127.0.0.1\",\n",
         "    port=8000,\n",
         "    )\n",
@@ -528,14 +520,14 @@
       "outputs": [
         {
           "output_type": "stream",
-          "name": "stdout",
-          "text": "[dashboard] Training models (or loading from cache)…\n[LightGBM] cache miss: fitting model...\n[LightGBM] done. Model artifact saved.\n[XGBoost] cache miss: fitting model...\n[XGBoost] done. Model artifact saved.\n[CatBoost] cache miss: fitting model...\n[CatBoost] done. Model artifact saved.\n[LogisticRegression] cache miss: fitting model...\n[LogisticRegression] done. Model artifact saved.\n[RandomForest] cache miss: fitting model...\n[RandomForest] done. Model artifact saved.\n[ExtraTrees] cache miss: fitting model...\n[ExtraTrees] done. Model artifact saved.\n[SoftVotingEnsemble] cache miss: fitting model...\n[SoftVotingEnsemble] done. Model artifact saved.\n\nModel cache status:\nLightGBM              miss\nXGBoost               miss\nCatBoost              miss\nLogisticRegression    miss\nRandomForest          miss\nExtraTrees            miss\nSoftVotingEnsemble    miss\ndtype: str\n[dashboard] Building UI frame…\n[dashboard] Building filter options…\n[dashboard] Running at http://127.0.0.1:8000  (Ctrl-C to stop)\n[dashboard] Server started in background thread. Open http://127.0.0.1:8000\n[dashboard] To stop: server.should_exit = True\n"
+          "name": "stderr",
+          "text": "\nKeyboardInterrupt\n\n"
         }
       ],
-      "execution_count": null,
+      "execution_count": 10,
       "metadata": {
         "gather": {
-          "logged": 1777311888155
+          "logged": 1777583722711
         }
       }
     },
@@ -545,7 +537,7 @@
         "server.should_exit = True"
       ],
       "outputs": [],
-      "execution_count": 14,
+      "execution_count": 10,
       "metadata": {
         "gather": {
           "logged": 1777312337628
@@ -564,21 +556,22 @@
         "    delivery_labels=delivery_labels,\n",
         "    failed_labels=failed_labels,\n",
         "    rate_labels=rate_labels,\n",
-        "    use_mild_weights=False,\n",
+        "    use_mild_weights=True,\n",
         "    force_retrain=False,\n",
+        "    strict_cache=False,\n",
         ")"
       ],
       "outputs": [
         {
           "output_type": "stream",
           "name": "stdout",
-          "text": "[LightGBM] cache hit: loaded fitted model artifact.\n[XGBoost] cache hit: loaded fitted model artifact.\n[CatBoost] cache hit: loaded fitted model artifact.\n[LogisticRegression] cache hit: loaded fitted model artifact.\n[RandomForest] cache hit: loaded fitted model artifact.\n[ExtraTrees] cache hit: loaded fitted model artifact.\n[SoftVotingEnsemble] cache hit: loaded fitted model artifact.\n\nModel cache status:\nLightGBM              hit\nXGBoost               hit\nCatBoost              hit\nLogisticRegression    hit\nRandomForest          hit\nExtraTrees            hit\nSoftVotingEnsemble    hit\ndtype: object\n"
+          "text": "[LightGBM] cache miss: fitting model...\n[LightGBM] done. Model artifact saved.\n[XGBoost] cache miss: fitting model...\n[XGBoost] done. Model artifact saved.\n[CatBoost] cache miss: fitting model...\n[CatBoost] done. Model artifact saved.\n[LogisticRegression] cache miss: fitting model...\n[LogisticRegression] done. Model artifact saved.\n[RandomForest] cache miss: fitting model...\n[RandomForest] done. Model artifact saved.\n[ExtraTrees] cache miss: fitting model...\n[ExtraTrees] done. Model artifact saved.\n[SoftVotingEnsemble] cache miss: fitting model...\n[SoftVotingEnsemble] done. Model artifact saved.\n\nModel cache status:\nLightGBM              miss\nXGBoost               miss\nCatBoost              miss\nLogisticRegression    miss\nRandomForest          miss\nExtraTrees            miss\nSoftVotingEnsemble    miss\ndtype: object\n"
         }
       ],
-      "execution_count": 17,
+      "execution_count": 10,
       "metadata": {
         "gather": {
-          "logged": 1777567755675
+          "logged": 1777587113233
         }
       }
     },
@@ -591,14 +584,14 @@
       "outputs": [
         {
           "output_type": "execute_result",
-          "execution_count": 18,
+          "execution_count": 10,
           "data": {
-            "text/plain": "635"
+            "text/plain": "291"
           },
           "metadata": {}
         }
       ],
-      "execution_count": 18,
+      "execution_count": 10,
       "metadata": {
         "gather": {
           "logged": 1777567760652
@@ -625,7 +618,7 @@
         "# # thresholds[model_name][\"k\"]  → minimum headcount required (int, not a prob)"
       ],
       "outputs": [],
-      "execution_count": 19,
+      "execution_count": 11,
       "metadata": {
         "gather": {
           "logged": 1777567762399
@@ -649,10 +642,10 @@
         {
           "output_type": "stream",
           "name": "stdout",
-          "text": "XGBoost\nNone\n0.08279252704031465\n                           accuracy   roc_auc    pr_auc  precision_1  \\\nLightGBM (test)            0.862475  0.827284  0.370435     0.421762   \nXGBoost (test)             0.861086  0.825037  0.369633     0.415702   \nCatBoost (test)            0.862766  0.827475  0.374612     0.423674   \nLogisticRegression (test)  0.853552  0.810448  0.335243     0.382223   \nRandomForest (test)        0.860429  0.823705  0.362836     0.412991   \nExtraTrees (test)          0.858490  0.818630  0.354865     0.403600   \nSoftVotingEnsemble (test)  0.861096  0.826779  0.369276     0.414948   \n\n                           recall_1      f1_1  precision_0  recall_0      f1_0  \nLightGBM (test)            0.271117  0.330063     0.900967  0.946921  0.923372  \nXGBoost (test)             0.275427  0.331329     0.901288  0.944718  0.922492  \nCatBoost (test)            0.272712  0.331830     0.901172  0.947025  0.923530  \nLogisticRegression (test)  0.279090  0.322614     0.900873  0.935585  0.917901  \nRandomForest (test)        0.277581  0.332010     0.901453  0.943659  0.922073  \nExtraTrees (test)          0.277323  0.328752     0.901215  0.941481  0.920908  \nSoftVotingEnsemble (test)  0.272281  0.328806     0.900945  0.945179  0.922532  \n"
+          "text": "XGBoost\nNone\n0.08150474196720271\n                           accuracy   roc_auc    pr_auc  precision_1  \\\nLightGBM (test)            0.862502  0.827300  0.370458     0.421903   \nXGBoost (test)             0.861845  0.826630  0.371485     0.419029   \nCatBoost (test)            0.862529  0.826935  0.373448     0.423138   \nLogisticRegression (test)  0.854990  0.808642  0.339754     0.388929   \nRandomForest (test)        0.860429  0.823705  0.362836     0.412991   \nExtraTrees (test)          0.858571  0.819273  0.356977     0.404101   \nSoftVotingEnsemble (test)  0.862265  0.828281  0.374105     0.421408   \n\n                           recall_1      f1_1  precision_0  recall_0      f1_0  \nLightGBM (test)            0.271117  0.330106     0.900970  0.946952  0.923389  \nXGBoost (test)             0.273315  0.330838     0.901139  0.945887  0.922971  \nCatBoost (test)            0.275685  0.333855     0.901471  0.946330  0.923356  \nLogisticRegression (test)  0.280986  0.326261     0.901239  0.936957  0.918751  \nRandomForest (test)        0.277581  0.332010     0.901453  0.943659  0.922073  \nExtraTrees (test)          0.277754  0.329221     0.901271  0.941511  0.920952  \nSoftVotingEnsemble (test)  0.274177  0.332211     0.901278  0.946244  0.923214  \n"
         }
       ],
-      "execution_count": 20,
+      "execution_count": 12,
       "metadata": {
         "gather": {
           "logged": 1777567778814
@@ -1204,16 +1197,16 @@
   ],
   "metadata": {
     "kernel_info": {
-      "name": "purolator"
+      "name": "pur-new"
     },
     "kernelspec": {
-      "name": "purolator",
+      "name": "pur-new",
       "language": "python",
-      "display_name": "Python (purolator)"
+      "display_name": "Python (pur-new)"
     },
     "language_info": {
       "name": "python",
-      "version": "3.10.20",
+      "version": "3.13.1",
       "mimetype": "text/x-python",
       "codemirror_mode": {
         "name": "ipython",
