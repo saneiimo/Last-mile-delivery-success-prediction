@@ -218,20 +218,43 @@ def plot_importance_bars(
     """
     plot_df = table.nlargest(top_n, "importance_mean").iloc[::-1]
 
-    fig, ax = plt.subplots(figsize=figsize)
+    fig, ax = plt.subplots(figsize=figsize, facecolor="white")
+    ax.set_facecolor("#fbfcfe")
     y_pos = np.arange(len(plot_df))
     means = plot_df["importance_mean"].to_numpy()
     stds = plot_df["importance_std"].to_numpy()
 
-    ax.barh(y_pos, means, xerr=stds, color=accent_color, alpha=0.88, ecolor="#888888", capsize=2)
+    ax.barh(
+        y_pos,
+        means,
+        xerr=stds,
+        color=accent_color,
+        alpha=0.84,
+        edgecolor="none",
+        ecolor="#9aa3ad",
+        capsize=1.8,
+        error_kw={"elinewidth": 0.9, "capthick": 0.9},
+    )
     ax.set_yticks(y_pos)
-    ax.set_yticklabels(plot_df["feature"].tolist(), fontsize=9)
-    ax.set_xlabel("Δ average precision (permutation mean ± std)")
-    ax.set_ylabel("Feature")
-    ax.set_title(f"Permutation importance — {model_name} ({split})")
-    ax.grid(axis="x", linestyle="-", alpha=0.35)
+    ax.set_yticklabels(plot_df["feature"].tolist(), fontsize=9, color="#334155")
+    ax.set_xlabel("Delta average precision (permutation mean +/- std)", color="#334155")
+    ax.set_ylabel("")
+    ax.set_title(
+        f"Permutation importance - {model_name} ({split})",
+        fontsize=12,
+        fontweight="medium",
+        color="#0f172a",
+        pad=10,
+    )
+    ax.tick_params(axis="x", colors="#475569", labelsize=9)
+    ax.tick_params(axis="y", colors="#334155")
+    ax.grid(axis="x", linestyle="-", linewidth=0.8, alpha=0.2, color="#64748b")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_color("#cbd5e1")
+    ax.spines["bottom"].set_color("#cbd5e1")
+    ax.spines["left"].set_linewidth(0.8)
+    ax.spines["bottom"].set_linewidth(0.8)
     fig.tight_layout()
     return fig
 
@@ -259,27 +282,51 @@ def plot_cumulative_importance(
     x = np.arange(1, n + 1, dtype=float)
     y = table["cumulative_importance_pct"].to_numpy(dtype=float)
 
-    fig, ax = plt.subplots(figsize=figsize)
+    fig, ax = plt.subplots(figsize=figsize, facecolor="white")
+    ax.set_facecolor("#fbfcfe")
     # Reference-style legend lists only the threshold guides (not the main curve).
-    ax.plot(x, y, color=line_color, linewidth=2.0, marker="o", markersize=3.5)
-    ax.set_xlabel("Number of features")
-    ax.set_ylabel("Cumulative importance (%)")
-    ax.set_title(f"Cumulative Feature Importance — {model_name}")
+    ax.plot(
+        x,
+        y,
+        color=line_color,
+        linewidth=2.1,
+        marker="o",
+        markersize=2.9,
+        markerfacecolor="white",
+        markeredgewidth=0.8,
+    )
+    ax.set_xlabel("Number of features", color="#334155")
+    ax.set_ylabel("Cumulative importance (%)", color="#334155")
+    ax.set_title(
+        f"Cumulative Feature Importance - {model_name}",
+        fontsize=12,
+        fontweight="medium",
+        color="#0f172a",
+        pad=10,
+    )
     ax.set_ylim(0.0, 100.0)
     ax.set_xlim(0.5, max(n, 1) + 0.5)
-    ax.grid(True, linestyle="-", alpha=0.35)
+    ax.tick_params(axis="x", colors="#475569", labelsize=9)
+    ax.tick_params(axis="y", colors="#475569", labelsize=9)
+    ax.grid(True, linestyle="-", linewidth=0.8, alpha=0.2, color="#64748b")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_color("#cbd5e1")
+    ax.spines["bottom"].set_color("#cbd5e1")
+    ax.spines["left"].set_linewidth(0.8)
+    ax.spines["bottom"].set_linewidth(0.8)
 
     # Threshold guides: first k where cumulative >= t (per plan / reference image).
     for thresh, color in zip(thresholds, threshold_colors, strict=True):
-        ax.axhline(thresh, color=color, linestyle="--", linewidth=1.2, label=f"{thresh:.0f}%")
+        ax.axhline(
+            thresh, color=color, linestyle="--", linewidth=1.15, label=f"{thresh:.0f}%"
+        )
         idx = np.searchsorted(y, thresh, side="left")
         if idx < len(y) and y[idx] >= thresh:
             k = idx + 1
-            ax.axvline(k, color=color, linestyle=":", linewidth=1.2, alpha=0.9)
+            ax.axvline(k, color=color, linestyle=":", linewidth=1.15, alpha=0.85)
 
-    ax.legend(loc="lower right", frameon=True)
+    ax.legend(loc="lower right", frameon=False, fontsize=9)
     fig.tight_layout()
     return fig
 
