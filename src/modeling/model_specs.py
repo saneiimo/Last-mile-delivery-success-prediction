@@ -12,6 +12,11 @@ from __future__ import annotations
 import lightgbm as lgb
 import xgboost as xgb
 from catboost import CatBoostClassifier
+from sklearn.ensemble import (
+    ExtraTreesClassifier,
+    RandomForestClassifier,
+    VotingClassifier,
+)
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
@@ -69,7 +74,7 @@ def build_default_model_specs(
         - ``True``: pass the imputed/"filled" feature matrix to the model.
         - ``False``: pass the raw matrix and let the model handle missing values.
     """
-    # Tuned for imbalanced tabular data (~6-7% positive rate, ~500k rows,
+    # Tuned for imbalanced tabular data (~5% positive rate, 1-2M rows,
     # ~100 features). PR-AUC is the primary metric, so defaults add regularisation
     # (min_child_samples/min_child_weight, L1/L2) and, when ``use_mild_weights``
     # is on, mild class-imbalance correction consistent with the NN wrapper.
@@ -87,7 +92,7 @@ def build_default_model_specs(
                 learning_rate=0.05,
                 num_leaves=63,
                 max_depth=-1,
-                min_child_samples=50,
+                min_child_samples=100,
                 subsample=0.8,
                 subsample_freq=1,
                 colsample_bytree=0.8,
@@ -105,8 +110,8 @@ def build_default_model_specs(
             xgb.XGBClassifier(
                 n_estimators=500,
                 learning_rate=0.05,
-                max_depth=6,
-                min_child_weight=5,
+                max_depth=10,
+                min_child_weight=10,
                 gamma=0.1,
                 subsample=0.8,
                 colsample_bytree=0.8,
@@ -125,7 +130,7 @@ def build_default_model_specs(
             CatBoostClassifier(
                 iterations=500,
                 learning_rate=0.05,
-                depth=6,
+                depth=8,
                 l2_leaf_reg=3.0,
                 auto_class_weights="SqrtBalanced" if use_mild_weights else None,
                 loss_function="Logloss",
@@ -151,6 +156,151 @@ def build_default_model_specs(
                         ),
                     ),
                 ]
+            ),
+            True,
+        ),
+        (
+            "RandomForest",
+            RandomForestClassifier(
+                n_estimators=300,
+                max_depth=20,
+                min_samples_leaf=100,
+                max_features="sqrt",
+                bootstrap=True,
+                max_samples=0.5,
+                class_weight="balanced_subsample" if use_mild_weights else None,
+                random_state=random_state,
+                n_jobs=-1,
+            ),
+            True,
+        ),
+        (
+            "ExtraTrees",
+            ExtraTreesClassifier(
+                n_estimators=300,
+                max_depth=20,
+                min_samples_leaf=100,
+                max_features="sqrt",
+                bootstrap=True,
+                max_samples=0.5,
+                class_weight="balanced_subsample" if use_mild_weights else None,
+                random_state=random_state,
+                n_jobs=-1,
+            ),
+            True,
+        ),
+        (
+            "SoftVotingEnsemble",
+            VotingClassifier(
+                estimators=[
+                    (
+                        "lgbm",
+                        lgb.LGBMClassifier(
+                            n_estimators=500,
+                            learning_rate=0.05,
+                            num_leaves=63,
+                            max_depth=-1,
+                            min_child_samples=100,
+                            subsample=0.8,
+                            subsample_freq=1,
+                            colsample_bytree=0.8,
+                            reg_alpha=0.1,
+                            reg_lambda=0.1,
+                            class_weight=class_weight,
+                            random_state=random_state,
+                            n_jobs=-1,
+                            verbose=-1,
+                        ),
+                    ),
+                    (
+                        "xgb",
+                        xgb.XGBClassifier(
+                            n_estimators=500,
+                            learning_rate=0.05,
+                            max_depth=10,
+                            min_child_weight=10,
+                            gamma=0.1,
+                            subsample=0.8,
+                            colsample_bytree=0.8,
+                            reg_alpha=0.1,
+                            reg_lambda=1.0,
+                            random_state=random_state,
+                            n_jobs=-1,
+                            eval_metric="aucpr",
+                            tree_method="hist",
+                            **xgb_kwargs,
+                        ),
+                    ),
+                    (
+                        "cat",
+                        CatBoostClassifier(
+                            iterations=500,
+                            learning_rate=0.05,
+                            depth=8,
+                            l2_leaf_reg=3.0,
+                            auto_class_weights=(
+                                "SqrtBalanced" if use_mild_weights else None
+                            ),
+                            loss_function="Logloss",
+                            eval_metric="PRAUC",
+                            random_seed=random_state,
+                            verbose=False,
+                        ),
+                    ),
+                    (
+                        "logreg",
+                        Pipeline(
+                            steps=[
+                                ("scaler", StandardScaler()),
+                                (
+                                    "clf",
+                                    LogisticRegression(
+                                        C=0.5,
+                                        max_iter=2000,
+                                        class_weight=class_weight,
+                                        random_state=random_state,
+                                        solver="lbfgs",
+                                    ),
+                                ),
+                            ]
+                        ),
+                    ),
+                    (
+                        "rf",
+                        RandomForestClassifier(
+                            n_estimators=300,
+                            max_depth=20,
+                            min_samples_leaf=100,
+                            max_features="sqrt",
+                            bootstrap=True,
+                            max_samples=0.5,
+                            class_weight=(
+                                "balanced_subsample" if use_mild_weights else None
+                            ),
+                            random_state=random_state,
+                            n_jobs=-1,
+                        ),
+                    ),
+                    (
+                        "et",
+                        ExtraTreesClassifier(
+                            n_estimators=300,
+                            max_depth=20,
+                            min_samples_leaf=100,
+                            max_features="sqrt",
+                            bootstrap=True,
+                            max_samples=0.5,
+                            class_weight=(
+                                "balanced_subsample" if use_mild_weights else None
+                            ),
+                            random_state=random_state,
+                            n_jobs=-1,
+                        ),
+                    ),
+                ],
+                voting="soft",
+                weights=None,
+                n_jobs=1,
             ),
             True,
         ),
