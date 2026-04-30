@@ -34,6 +34,7 @@ def serve_dashboard(
     delivery_labels: list[str],
     failed_labels: list[str],
     rate_labels: list[str],
+    use_mild_weights: bool = False,
     *,
     host: str = "127.0.0.1",
     port: int = 8000,
@@ -68,6 +69,7 @@ def serve_dashboard(
         delivery_labels=delivery_labels,
         failed_labels=failed_labels,
         rate_labels=rate_labels,
+        use_mild_weights=use_mild_weights,
         print_progress=True,
     )
 
