@@ -70,6 +70,7 @@ def serve_dashboard(
         failed_labels=failed_labels,
         rate_labels=rate_labels,
         use_mild_weights=use_mild_weights,
+        strict_cache=strict_cache,
         print_progress=True,
     )
 

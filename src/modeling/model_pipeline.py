@@ -32,6 +32,7 @@ from src.modeling.evaluation import (
 from src.modeling.model_cache import (
     build_cache_signature,
     load_cached_model,
+    load_cached_model_by_name,
     save_cached_model,
 )
 from src.modeling.model_specs import ModelSpec, build_default_model_specs
@@ -85,6 +86,7 @@ def train_models(
     model_specs: list[ModelSpec] | None = None,
     use_model_cache: bool = True,
     force_retrain: bool = False,
+    strict_cache: bool = False,
     model_cache_dir: str | Path = MODEL_CACHE_DIR,
     print_progress: bool = True,
 ) -> ModelStore:
@@ -121,6 +123,11 @@ def train_models(
         Load previously saved artifacts when the cache key matches.
     force_retrain
         Skip cache lookup and always re-fit every model.
+    strict_cache
+        Enforce cache-only behavior. When ``True``, models must be loaded from
+        cache and training is never allowed. Cache lookup is automatically scoped
+        to ``model_cache_dir / "mild_weights_on"`` when ``use_mild_weights=True``
+        and ``model_cache_dir / "mild_weights_off"`` otherwise.
     model_cache_dir
         Directory for persisted model artifacts.
     print_progress
@@ -173,7 +180,19 @@ def train_models(
             use_mild_weights=use_mild_weights,
         )
 
+    if strict_cache and force_retrain:
+        raise ValueError(
+            "`strict_cache=True` is incompatible with `force_retrain=True` "
+            "because strict cache mode never trains models."
+        )
+    if strict_cache and not use_model_cache:
+        raise ValueError("`strict_cache=True` requires `use_model_cache=True`.")
+
     cache_root = Path(model_cache_dir)
+    if strict_cache:
+        cache_root = cache_root / (
+            "mild_weights_on" if use_mild_weights else "mild_weights_off"
+        )
     models_out: dict[str, dict] = {}
     cache_status: dict[str, str] = {}
 
@@ -187,6 +206,7 @@ def train_models(
             label_col=label_col,
             use_model_cache=use_model_cache,
             force_retrain=force_retrain,
+            strict_cache=strict_cache,
             cache_root=cache_root,
             print_progress=print_progress,
         )
@@ -238,6 +258,7 @@ def run_baseline_models(
     print_progress_eval: bool = False,
     use_model_cache: bool = True,
     force_retrain: bool = False,
+    strict_cache: bool = False,
     model_cache_dir: str | Path = MODEL_CACHE_DIR,
 ) -> dict[str, object]:
     """
@@ -269,7 +290,8 @@ def run_baseline_models(
 
     # Threshold method is fully determined by the selection criterion.
     threshold_method = (
-        "intervention_cost" if selection_criterion == "intervention_cost"
+        "intervention_cost"
+        if selection_criterion == "intervention_cost"
         else "precision_at_k"
     )
     thresh_kwargs: dict[str, object] = (
@@ -292,6 +314,7 @@ def run_baseline_models(
         model_specs=model_specs,
         use_model_cache=use_model_cache,
         force_retrain=force_retrain,
+        strict_cache=strict_cache,
         model_cache_dir=model_cache_dir,
         print_progress=print_progress_train,
     )
@@ -320,7 +343,11 @@ def run_baseline_models(
             name: model_store["models"][name]["model"] for name in model_store["models"]
         },
         "best_thresholds": {
-            name: t_data["k_rate"] if t_data.get("k_rate") is not None else t_data["threshold"]
+            name: (
+                t_data["k_rate"]
+                if t_data.get("k_rate") is not None
+                else t_data["threshold"]
+            )
             for name, t_data in threshold_results.items()
         },
         "cache_status": model_store["cache_status"],
@@ -343,6 +370,7 @@ def _train_single_model(
     label_col: str,
     use_model_cache: bool,
     force_retrain: bool,
+    strict_cache: bool,
     cache_root: Path,
     print_progress: bool,
 ) -> dict[str, object]:
@@ -367,7 +395,29 @@ def _train_single_model(
     )
 
     cache_hit = False
-    if use_model_cache and not force_retrain:
+    if strict_cache:
+        loaded = load_cached_model(
+            model=model,
+            model_name=model_name,
+            cache_root=cache_root,
+            signature=signature,
+        )
+        if loaded is None:
+            loaded = load_cached_model_by_name(
+                model=model,
+                model_name=model_name,
+                cache_root=cache_root,
+            )
+        if loaded is None:
+            raise FileNotFoundError(
+                f"[{model_name}] strict cache miss for signature {signature}. "
+                f"Expected artifact under: {cache_root}"
+            )
+        model = loaded
+        cache_hit = True
+        if print_progress:
+            print(f"[{model_name}] strict cache hit: loaded fitted model artifact.")
+    elif use_model_cache and not force_retrain:
         loaded = load_cached_model(
             model=model,
             model_name=model_name,

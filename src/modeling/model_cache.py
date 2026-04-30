@@ -73,6 +73,38 @@ def load_cached_model(
         return pickle.load(f)
 
 
+def load_cached_model_by_name(
+    *,
+    model: object,
+    model_name: str,
+    cache_root: Path,
+) -> object | None:
+    """Load a cached model artifact by ``<model_name>_<signature>`` filename.
+
+    This is a relaxed lookup mode for cross-environment reuse where the current
+    computed signature may differ from the artifact's signature. If multiple
+    artifacts match the same model name, the most recently modified one is used.
+    """
+    safe_name = _sanitize_model_name(model_name)
+    ext = ".cbm" if isinstance(model, CatBoostClassifier) else ".pkl"
+    candidates = sorted(
+        cache_root.glob(f"{safe_name}_*{ext}"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    if not candidates:
+        return None
+
+    chosen = candidates[0]
+    if isinstance(model, CatBoostClassifier):
+        loaded = CatBoostClassifier()
+        loaded.load_model(str(chosen))
+        return loaded
+
+    with chosen.open("rb") as f:
+        return pickle.load(f)
+
+
 def save_cached_model(
     *,
     model: object,
