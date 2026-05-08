@@ -1,26 +1,30 @@
-"""Stop-wise route sequence features.
+"""Route-level and stop-level features for delivery route analysis.
 
-Unlike the parcel-wise ``add_route_sequence_features`` in feature_main.py [deleted],
-which assigns a sequence number to every *parcel scan*, the functions here
-treat each unique address as one *stop* and assign stop order within a
-terminal-route-day.  All parcels at the same stop receive the same
-``stop_num`` and ``route_progress_ratio``.
+This module provides two families of features:
 
-A stop is the unique combination of:
+Stop-sequence features
+    Assign each row a 1-based stop order and a normalized route-progress
+    ratio, treating each unique address as one *stop* within a
+    terminal-route-day.  All parcels at the same stop receive the same
+    values.  See :func:`add_stop_sequence_features` and
+    :func:`add_stop_seq_features_in_time_win`.
+
+Route-day load features
+    Compute the number of unique stops and unique parcel PINs on a route
+    for a given calendar day.  See :func:`add_route_load_features`.
+
+A stop is defined by the unique combination of address columns in ``STOP_KEY``:
     (street_num_numeric, full_street_name, municip_nam, prov)
 
-Typical usage (mirrors the parcel-wise counterpart in preprocessing.py)
------------------------------------------------------------------------
-    from src.feature_eng.stop_sequence_features import (
-        add_stop_sequence_features,
+Typical usage
+-------------
+    from src.feature_eng.route_features import (
         add_stop_seq_features_in_time_win,
+        add_route_load_features,
     )
 
-    df = add_stop_seq_features_in_time_win(
-        df,
-        stop_num_label="stop_num",
-        route_prog_label="route_progress_ratio",
-    )
+    df = add_stop_seq_features_in_time_win(df)
+    df = add_route_load_features(df)
 """
 
 from __future__ import annotations
@@ -178,7 +182,7 @@ def add_stop_seq_features_in_time_win(
 ) -> pd.DataFrame:
     """Add stop sequence features from a time-windowed copy back to all rows.
 
-    Mirrors ``_add_route_seq_features_in_time_win`` in preprocessing.py, but
+    Mirrors ``_add_route_seq_features_in_time_win`` in preprocessing.py [deleted?], but
     operates at the *stop* level rather than the *parcel* level.
 
     The stop ordering is computed only on scans that fall inside the delivery
@@ -231,5 +235,114 @@ def add_stop_seq_features_in_time_win(
 
     df.loc[filtered.index, stop_num_label] = filtered[stop_num_label].values
     df.loc[filtered.index, route_prog_label] = filtered[route_prog_label].values
+
+    return df
+
+
+def add_route_load_features(
+    df: pd.DataFrame,
+    num_stops_label: str = "route_num_stops",
+    num_parcels_label: str = "route_num_parcels",
+    *,
+    address_key: tuple[str, ...] | list[str] = STOP_KEY,
+    route_key: list[str] | None = None,
+    pin_col: str = "pin",
+    datetime_col: str = DATETIME_COL,
+    start_time: time = START_TIME,
+) -> pd.DataFrame:
+    """Add route-day load features using operational days [START_TIME, next START_TIME).
+
+    For each operational route-day, computes:
+
+    * ``route_num_stops``   — number of distinct delivery addresses visited.
+    * ``route_num_parcels`` — number of distinct parcel PINs attempted.
+
+    The operational day mirrors ``_add_route_daily_load_in_operational_day``:
+    timestamps are shifted back by *start_time* and floored to the calendar
+    date, so events from ``start_time`` to the next day's ``start_time`` are
+    treated as one route-day.
+
+    Uses the same ``ngroup()``-based encoding as :func:`add_stop_sequence_features`
+    to reduce composite stop-key comparisons to a single integer hash pass,
+    keeping memory and CPU cost linear in the number of rows.
+
+    Parameters
+    ----------
+    df:
+        Row-level delivery attempts.  Must contain *pin_col*, *datetime_col*,
+        all columns in *route_key*, and all columns in *address_key*.
+    num_stops_label:
+        Output column name for the unique stop count per operational route-day.
+    num_parcels_label:
+        Output column name for the unique parcel (PIN) count per operational route-day.
+    address_key:
+        Column names that together identify one unique stop.
+    route_key:
+        Non-date columns that identify one route (default: ``["terminal_id", "route_id"]``).
+        The operational-day component is computed internally from *datetime_col*.
+    pin_col:
+        Column holding the parcel identifier (PIN).
+    datetime_col:
+        Column holding the event timestamp.
+    start_time:
+        Start of the operational day.  Events from ``start_time`` to the next
+        day's ``start_time`` are grouped together.
+
+    Returns
+    -------
+    pd.DataFrame
+        Input df with *num_stops_label* and *num_parcels_label* added (no copy).
+        Rows with any NaN in *address_key* are excluded from the stop count.
+    """
+    if route_key is None:
+        route_key = ["terminal_id", "route_id"]
+
+    address_key = list(address_key)
+    required_cols = [pin_col, datetime_col] + route_key + address_key
+    missing = [c for c in required_cols if c not in df.columns]
+    if missing:
+        raise KeyError(
+            f"add_route_load_features: missing columns {missing}.\n"
+            "Ensure address parsing has been run before calling this function."
+        )
+
+    if not pd.api.types.is_datetime64_any_dtype(df[datetime_col]):
+        df = df.copy()
+        df[datetime_col] = pd.to_datetime(
+            df[datetime_col].astype("string").str.strip(),
+            format=EVENT_DATETIME_FORMAT,
+            errors="raise",
+        )
+
+    # Operational day: shift by start_time and floor to calendar date —
+    # identical to _add_route_daily_load_in_operational_day.
+    start_offset = pd.Timedelta(
+        hours=start_time.hour, minutes=start_time.minute, seconds=start_time.second
+    )
+    df["_op_day_tmp"] = (df[datetime_col] - start_offset).dt.floor("D")
+    route_day_key = ["_op_day_tmp"] + route_key
+
+    # ── Stop count: encode (op-day, route, stop) as a single integer ──────
+    # Rows with any NaN in address_key get NaN stop_key and are excluded from
+    # the nunique count (pandas groupby.nunique skips NaN by default).
+    stop_cols = route_day_key + address_key
+    valid_mask = df[address_key].notna().all(axis=1)
+    stop_key = pd.Series(np.nan, index=df.index, dtype="float64")
+    stop_key[valid_mask] = (
+        df.loc[valid_mask, stop_cols]
+        .groupby(stop_cols, sort=False)
+        .ngroup()
+        .astype("float64")
+    )
+
+    df["_stop_key_tmp"] = stop_key
+    df[num_stops_label] = (
+        df.groupby(route_day_key)["_stop_key_tmp"].transform("nunique")
+    )
+
+    # ── Parcel count: unique PINs per operational route-day ────────────────
+    df[num_parcels_label] = df.groupby(route_day_key)[pin_col].transform("nunique")
+
+    df.drop(columns=["_stop_key_tmp", "_op_day_tmp"], inplace=True)
 
     return df
