@@ -1,6 +1,6 @@
 """Stop-wise route sequence features.
 
-Unlike the parcel-wise ``add_route_sequence_features`` in feature_main.py,
+Unlike the parcel-wise ``add_route_sequence_features`` in feature_main.py [deleted],
 which assigns a sequence number to every *parcel scan*, the functions here
 treat each unique address as one *stop* and assign stop order within a
 terminal-route-day.  All parcels at the same stop receive the same
@@ -22,6 +22,7 @@ Typical usage (mirrors the parcel-wise counterpart in preprocessing.py)
         route_prog_label="route_progress_ratio",
     )
 """
+
 from __future__ import annotations
 
 import numpy as np
@@ -38,7 +39,9 @@ from src.data_loader.dedup_temporal import DEFAULT_ADDRESS_KEY
 from src.data_loader.preprocessing import filter_by_time_window
 
 # Columns that define a unique stop (address-level identity).
-STOP_KEY: tuple[str, ...] = DEFAULT_ADDRESS_KEY  # (street_num_numeric, full_street_name, municip_nam, prov)
+STOP_KEY: tuple[str, ...] = (
+    DEFAULT_ADDRESS_KEY  # (street_num_numeric, full_street_name, municip_nam, prov)
+)
 
 # Columns that define a route on a given calendar day.
 ROUTE_DAY_KEY: list[str] = ["event_date", "terminal_id", "route_id"]
@@ -118,9 +121,7 @@ def add_stop_sequence_features(
 
     stop_key = pd.Series(-1, index=df.index, dtype="int64")
     stop_key[valid_mask] = (
-        df.loc[valid_mask, stop_cols]
-        .groupby(stop_cols, sort=False)
-        .ngroup()
+        df.loc[valid_mask, stop_cols].groupby(stop_cols, sort=False).ngroup()
     )
 
     # ── Step 2: earliest scan time per stop key ──
@@ -131,20 +132,18 @@ def add_stop_sequence_features(
     first_scan: pd.Series = work.groupby("_stop_key")[datetime_col].min()
 
     # ── Step 3: build stop-level frame (one row per stop) for ranking ──
-    stop_df = (
-        work.drop_duplicates(subset=["_stop_key"])
-        [["_stop_key"] + route_day_key]
-        .copy()
-    )
+    stop_df = work.drop_duplicates(subset=["_stop_key"])[
+        ["_stop_key"] + route_day_key
+    ].copy()
     stop_df["_first_scan"] = stop_df["_stop_key"].map(first_scan)
 
     # Single sort: route-day then first scan time.
     stop_df.sort_values(route_day_key + ["_first_scan"], kind="stable", inplace=True)
 
     stop_df["_stop_num"] = stop_df.groupby(route_day_key, sort=False).cumcount() + 1
-    stop_df["_stop_count"] = (
-        stop_df.groupby(route_day_key, sort=False)["_stop_num"].transform("size")
-    )
+    stop_df["_stop_count"] = stop_df.groupby(route_day_key, sort=False)[
+        "_stop_num"
+    ].transform("size")
 
     # ── Step 4: route_progress_ratio on the stop frame ──
     denom = (stop_df["_stop_count"] - 1).to_numpy()

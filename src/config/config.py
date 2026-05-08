@@ -73,6 +73,7 @@ ROLLING_FEATURES = {
     "street": ["prov", "municip_nam", "full_street_name"],
     "building": ["prov", "municip_nam", "full_street_name", "street_num_numeric"],
     "route": ["terminal_id", "route_id"],
+    "dow_FSA": ["event_day_name", "FSA"],
     "dow": ["event_day_name"],
     GLOBAL_PRIOR_KEY: [],
 }
@@ -106,7 +107,7 @@ ALPHA = {
 # division by zero that leads to inf SE.
 ALPHA_N_GLOBAL = 5
 
-TIME_WINDOWS = [None, 1, 3, 7, 10]
+TIME_WINDOWS = [None, 1, 5, 10, 20]
 
 
 # If your province column sometimes has full names, map them to 2-letter codes.

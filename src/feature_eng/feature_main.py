@@ -16,63 +16,7 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     df = add_holiday_flags(df)
     df = _add_address_features(df)
     df = _add_label(df)
-#    df = drop_invalid_rows(df)
-    return df
-
-
-def add_route_sequence_features(
-    df: pd.DataFrame, seq_label: str, route_prog_label: str
-) -> pd.DataFrame:
-    """
-    Add route-order features based on scan time within each route-day.
-
-    Creates `seq_num` as the 1-based stop order and `route_progress_ratio`
-    as the normalized position of the stop within the route.
-    """
-    tmp = df.copy()
-    # Parse datetime-like column; avoid .str operations when already datetime.
-    if not pd.api.types.is_datetime64_any_dtype(tmp["event_datetime"]):
-        tmp["event_datetime"] = pd.to_datetime(
-            tmp["event_datetime"].astype("string").str.strip(),
-            format=EVENT_DATETIME_FORMAT,
-            errors="raise",
-        )
-
-    order = (
-        tmp[["event_datetime", "terminal_id", "route_id"]]
-        .sort_values(
-            by=["event_datetime", "terminal_id", "route_id"],
-             na_position="last",
-            kind="quicksort"
-        )
-        .index
-    )
-
-    tmp = tmp.loc[order]
-
-    if "event_date" not in tmp.columns:
-        tmp["event_date"] = tmp["event_datetime"].dt.normalize()
-
-    group_cols = ["event_date", "terminal_id", "route_id"]
-
-    # 1-based stop order within each terminal-route-day.
-    tmp["seq_num"] = tmp.groupby(group_cols).cumcount() + 1
-
-    # Number of stops observed in the same terminal-route-day.
-    tmp["route_stop_count"] = tmp.groupby(group_cols)["route_id"].transform("size")
-
-    # Normalized route position: first stop = 0, last stop = 1.
-    tmp["route_progress_ratio"] = np.divide(
-        tmp["seq_num"] - 1,
-        tmp["route_stop_count"] - 1,
-        out=np.zeros(len(tmp), dtype="float64"),
-        where=(tmp["route_stop_count"] - 1).to_numpy() > 0,
-    )
-
-    # Write features back in the original row order.
-    df[seq_label] = tmp["seq_num"].astype(np.float64)
-    df[route_prog_label] = tmp["route_progress_ratio"]
-
+    #    df = drop_invalid_rows(df)
     return df
 
 
@@ -118,6 +62,7 @@ def drop_invalid_rows(
         raise ValueError(f"Invalid {postal_col} length at rows: {bad_rows}")
 
     return out.drop_duplicates()
+
 
 def _add_address_features(df: pd.DataFrame) -> pd.DataFrame:
     # Add Forward Sortation Area (FSA)

@@ -1,10 +1,10 @@
 """Utilities to clean the delivery attempts data |."""
+
 from __future__ import annotations
 import pandas as pd
 import numpy as np
 
 from datetime import time
-from src.feature_eng.feature_main import add_route_sequence_features
 from src.config.config import (
     FAILURE_REASON_CODE,
     SUCCESSFUL_REASON_CODE,
@@ -18,24 +18,30 @@ from src.config.config import (
     END_TIME,
 )
 
-def drop_weekends(
-    df: pd.DataFrame, isweekend_col: str = 'is_weekend'
-) -> pd. DataFrame:
+
+def drop_weekends(df: pd.DataFrame, isweekend_col: str = "is_weekend") -> pd.DataFrame:
     """Drops weekends"""
     return df[~df[isweekend_col]]
 
+
 def drop_bad_addresses(
-    df: pd.DataFrame, street_colname: str = 'street_nam',
-    street_num_stat_colname: str = 'street_num_status', OK_stat_name: str = 'OK'
-    ) -> pd.DataFrame:
+    df: pd.DataFrame,
+    street_colname: str = "street_nam",
+    street_num_stat_colname: str = "street_num_status",
+    OK_stat_name: str = "OK",
+) -> pd.DataFrame:
     """This function should be placed after parse_address function!
-    Drops bad addresses; keeps only rows where we have an inferred street name and number"""
+    Drops bad addresses; keeps only rows where we have an inferred street name and number
+    """
     required_cols = [street_colname, street_num_stat_colname]
     missing = [c for c in required_cols if c not in df.columns]
     if missing:
-        raise KeyError(f"Missing required columns in df: {missing}. This function should be placed after parse_address function!")
+        raise KeyError(
+            f"Missing required columns in df: {missing}. This function should be placed after parse_address function!"
+        )
     mask = df[street_colname].notna() & df[street_num_stat_colname].eq(OK_stat_name)
     return df.loc[mask].copy().reset_index(drop=True)
+
 
 def clean_data(
     df: pd.DataFrame,
@@ -72,20 +78,11 @@ def clean_data(
         raise KeyError(f"Missing required columns: {missing_cols}")
     df = _format_cols(df, prec=prec)
     df = _add_route_daily_load_in_operational_day(df)
-    # df = _add_route_seq_features_in_time_win(
-    #     df,
-    #     seq_label,
-    #     route_prog_label,
-    #     start_time=start_time,
-    #     end_time=end_time,
-    # )
-    
     df = _customer_attempts(df, inc_evnt=inc_evnt)
     df = df.drop(cols_to_drop, axis=1)
     print(f"✓ Data preprocessing finished successfully!\n")
 
     return df
-
 
 
 def _add_route_daily_load_in_operational_day(
@@ -105,41 +102,12 @@ def _add_route_daily_load_in_operational_day(
     # temporary key only
     op_day = (df[event_dt_col] - start_offset).dt.floor("D")
     # avoids extra merge dataframe
-    df["route_daily_load"] = df.groupby([df[route_col], op_day], sort=False)[route_col].transform("size")
+    df["route_daily_load"] = df.groupby([df[route_col], op_day], sort=False)[
+        route_col
+    ].transform("size")
     df["log_route_daily_load"] = np.log1p(df["route_daily_load"])
-    
+
     return df
-
-def _add_route_seq_features_in_time_win(
-    df: pd.DataFrame,
-    seq_label: str,
-    route_prog_label: str,
-    *,
-    start_time: time | None = None,
-    end_time: time | None = None,
-    datetime_col: str = "event_datetime",
-) -> pd.DataFrame:
-    """Add route sequence features from a time-windowed copy back to all rows.
-    Filters by time window, computes the route seq features within the time window,
-    and writes back to the original df.
-    Rows outside the time window are kept in the output and receive missing
-    values for sequence-derived columns.
-    """
-    out = df.copy()
-    filtered = filter_by_time_window(
-        out,
-        start_time=start_time,
-        end_time=end_time,
-        datetime_col=datetime_col,
-    )
-    filtered = add_route_sequence_features(filtered, seq_label, route_prog_label)
-    out[seq_label] = pd.Series(index=out.index, dtype="float64")
-    out[route_prog_label] = pd.Series(index=out.index, dtype="float64")
-
-    out.loc[filtered.index, seq_label] = filtered[seq_label]
-    out.loc[filtered.index, route_prog_label] = filtered[route_prog_label]
-
-    return out
 
 
 def filter_by_time_window(
@@ -171,6 +139,7 @@ def filter_by_time_window(
         mask &= mins < end_m
 
     return out.loc[mask]  # no extra copy
+
 
 def _format_cols(df: pd.DataFrame, prec: int) -> pd.DataFrame:
     """
@@ -230,19 +199,6 @@ def _format_cols(df: pd.DataFrame, prec: int) -> pd.DataFrame:
     )
 
     return df
-
-
-
-
-
-# def _clean_part(value: Any) -> str:
-#     """Normalize one address component to a safe string part."""
-#     if value is None:
-#         return ""
-#     text = str(value).strip()
-#     if not text or text.lower() in {"nan", "none", "null", "n/a", "na"}:
-#         return ""
-#     return text
 
 
 def _customer_attempts(df: pd.DataFrame, inc_evnt: list[str]) -> pd.DataFrame:
