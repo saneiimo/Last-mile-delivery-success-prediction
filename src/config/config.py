@@ -90,6 +90,7 @@ ROLLING_DROP_POLICY = {
     "street": True,
     "building": True,
     "route": False,
+    "dow_FSA": False,
     "dow": False,
     GLOBAL_PRIOR_KEY: False,
 }
@@ -100,6 +101,7 @@ ALPHA = {
     "street": 10.0,
     "building": 5.0,
     "route": 25.0,
+    "dow_FSA": 40.0,
     "dow": 50,
 }
 # Used in computing SE(fail_rate) and log(deliveries)
