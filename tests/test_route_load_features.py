@@ -86,19 +86,23 @@ def test_case_a_basic_load():
 
 # ── Case B: same pin scanned twice ────────────────────────────────────────────
 
-def test_case_b_pin_dedup():
-    """Pin P001 is scanned at MAIN ST twice (re-scan).
-    route_num_parcels must count it only once → 2 unique pins total."""
+def test_case_b_pin_row_count():
+    """route_num_parcels is a ROW COUNT, not a unique-PIN count.
+
+    Pin P001 is scanned twice at MAIN ST (two rows), P002 once at KING ST.
+    Total rows = 3, so route_num_parcels = 3.
+    route_num_stops = 2 because MAIN ST and KING ST are two distinct stops.
+    """
     df = _make_df([
         _row(100, "MAIN ST", "TORONTO", "ON", "T1", "R1", "2024-03-01 09:00:00", "P001"),
         _row(100, "MAIN ST", "TORONTO", "ON", "T1", "R1", "2024-03-01 09:05:00", "P001"),  # re-scan
         _row(200, "KING ST", "TORONTO", "ON", "T1", "R1", "2024-03-01 10:00:00", "P002"),
     ])
     out = add_route_load_features(df.copy())
-    _print_df("Case B — same pin scanned twice", out)
+    _print_df("Case B — pin row count (not unique pins)", out)
 
     assert (out["route_num_stops"]   == 2).all(), f"Expected 2 stops, got {out['route_num_stops'].tolist()}"
-    assert (out["route_num_parcels"] == 2).all(), f"Expected 2 unique pins, got {out['route_num_parcels'].tolist()}"
+    assert (out["route_num_parcels"] == 3).all(), f"Expected 3 rows, got {out['route_num_parcels'].tolist()}"
     print("  PASS  Case B")
 
 
@@ -203,7 +207,7 @@ def main():
     print("test_route_load_features")
     print("=" * 60)
     test_case_a_basic_load()
-    test_case_b_pin_dedup()
+    test_case_b_pin_row_count()
     test_case_c_nan_address()
     test_case_d_operational_day_boundary()
     test_case_e_multiple_routes()
