@@ -31,7 +31,7 @@ def drop_invalid_rows(
 ) -> pd.DataFrame:
     """Remove rows without usable address info and validate postal code length.
 
-    A row is kept when at least one of these is available:
+    A row is kept when all of these are available:
     1) both latitude and longitude,
     2) postal code,
     3) both address line and city.
@@ -54,7 +54,7 @@ def drop_invalid_rows(
     valid_postal = df[postal_col].notna()
     valid_text_address = df[address_col].notna() & df[city_col].notna()
 
-    out = df[valid_geo | valid_postal | valid_text_address].copy()
+    out = df[valid_geo & valid_postal & valid_text_address].copy()
 
     invld = out[postal_col].notna() & out[postal_col].str.len().ne(6)
     if invld.any():
