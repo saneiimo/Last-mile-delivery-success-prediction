@@ -11,7 +11,6 @@ from src.config.config import (
     EVENT_DATETIME_FORMAT,
     PROV_NAME_TO_CODE,
     DATETIME_COL,
-    ROUTE_ID,
     COLS_TO_DROP,
     LATLON_PREC,
     START_TIME,
