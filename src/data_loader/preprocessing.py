@@ -45,13 +45,9 @@ def drop_bad_addresses(
 
 def clean_data(
     df: pd.DataFrame,
-    seq_label: str,
-    route_prog_label: str,
     cols_to_drop: list[str] = COLS_TO_DROP,
     inc_evnt: list[str] = SUCCESSFUL_REASON_CODE + FAILURE_REASON_CODE,
     prec: int = LATLON_PREC,
-    start_time: time = START_TIME,
-    end_time: time = END_TIME,
 ) -> pd.DataFrame:
     """
     Run the full cleaning pipeline for RouteHistory data.
@@ -77,35 +73,9 @@ def clean_data(
     if missing_cols:
         raise KeyError(f"Missing required columns: {missing_cols}")
     df = _format_cols(df, prec=prec)
-    df = _add_route_daily_load_in_operational_day(df)
     df = _customer_attempts(df, inc_evnt=inc_evnt)
     df = df.drop(cols_to_drop, axis=1)
     print(f"✓ Data preprocessing finished successfully!\n")
-
-    return df
-
-
-def _add_route_daily_load_in_operational_day(
-    df: pd.DataFrame,
-    start_time: time = START_TIME,
-    route_col: str = ROUTE_ID,
-    event_dt_col: str = DATETIME_COL,
-) -> pd.DataFrame:
-    """Add route-day load features (num parcels) using operational
-    days [START_TIME, next START_TIME)."""
-
-    if not pd.api.types.is_datetime64_any_dtype(df[event_dt_col]):
-        df[event_dt_col] = pd.to_datetime(df[event_dt_col], errors="coerce")
-    start_offset = pd.Timedelta(
-        hours=start_time.hour, minutes=start_time.minute, seconds=start_time.second
-    )
-    # temporary key only
-    op_day = (df[event_dt_col] - start_offset).dt.floor("D")
-    # avoids extra merge dataframe
-    df["route_daily_load"] = df.groupby([df[route_col], op_day], sort=False)[
-        route_col
-    ].transform("size")
-    df["log_route_daily_load"] = np.log1p(df["route_daily_load"])
 
     return df
 
