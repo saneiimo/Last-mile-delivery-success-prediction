@@ -1,4 +1,11 @@
-"""Geocode addresses with SQLite caching using OpenStreetMap Nominatim."""
+"""Geocode addresses with SQLite caching using OpenStreetMap Nominatim.
+
+Typical usage
+-------------
+    from src.feature_eng.address_parser import geocode_address
+
+    results = geocode_address("123 Main St", postal_code="M5V2T6")
+"""
 
 from __future__ import annotations
 

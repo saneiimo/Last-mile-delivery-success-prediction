@@ -1,10 +1,16 @@
-"""End-to-end address parsing pipeline for delivery-attempt data.
+"""Address parsing pipeline for delivery-attempt data.
 
 Consolidates street-name matching and street-number extraction into a single
 module. The public entry point is :func:`parse_address`, which loads the
 address-ranges master table once and sequentially enriches a delivery DataFrame
 with canonical street-name metadata (via :func:`add_street_name`) followed by
 validated street numbers (via :func:`add_street_number`).
+
+Typical usage
+-------------
+    from src.feature_eng.address_parser import parse_address
+
+    df = parse_address(df)
 """
 
 from __future__ import annotations
@@ -119,7 +125,6 @@ def parse_address(
     df = _compile_full_street_name(df)
     df = df.rename(columns={"prov_stat_cd": "prov"})
     return df
-
 
 
 # ---------------------------------------------------------------------------
