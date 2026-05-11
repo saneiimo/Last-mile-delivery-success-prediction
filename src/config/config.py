@@ -301,7 +301,7 @@ SECONDARY_ADDRESS_PATTERNS = [
 
 
 # ---------------------------------------------------------------------------
-# Module-level column constants (Used in parse_address.py)
+# Module-level column constants (Used in address_parser/address_main.py)
 # ---------------------------------------------------------------------------
 
 # Columns that uniquely identify a street record in the address-ranges master table.
