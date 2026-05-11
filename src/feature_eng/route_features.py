@@ -339,11 +339,14 @@ def add_route_load_features(
     df[num_stops_label] = df.groupby(route_day_key)["_stop_key_tmp"].transform(
         "nunique"
     )
+    df["log_" + num_stops_label] = np.log1p(df[num_stops_label])
 
     # ── Parcel count: unique PINs per operational route-day ────────────────
     # df[num_parcels_label] = df.groupby(route_day_key)[pin_col].transform("nunique")
     # Counting the number of rows instead of number of unique pins (Saw the same pin for two different addresses at the same day!)
     df[num_parcels_label] = df.groupby(route_day_key)[pin_col].transform("count")
+    df["log_" + num_parcels_label] = np.log1p(df[num_parcels_label])
+
     df.drop(columns=["_stop_key_tmp", "_op_day_tmp"], inplace=True)
 
     return df
