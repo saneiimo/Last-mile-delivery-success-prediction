@@ -30,7 +30,7 @@ where R = 6 371.009 km (mean Earth radius, WGS-84).
 
 Typical usage
 -------------
-    from src.feature_eng.route_distance import add_route_distance
+    from src.feature_eng.route_features import add_route_distance
 
     df = add_route_distance(df)   # adds "route_len_km" to every row
 """
@@ -98,7 +98,7 @@ def _manhattan_haversine_km(
     # N-S: exact meridional arc length
     d_ns = _EARTH_RADIUS_KM * np.abs(dlat)
 
-    # E-W: Haversine restricted to a parallel arc at the midpoint latitude.
+    # E-W: Haversine restricted to parallel arc at midpoint latitude.
     # np.clip guards against floating-point rounding just outside [-1, 1].
     arg = np.clip(np.abs(np.cos(lat_mid) * np.sin(0.5 * dlon)), 0.0, 1.0)
     d_ew = _EARTH_RADIUS_KM * 2.0 * np.arcsin(arg)
@@ -235,10 +235,9 @@ def add_route_distance(
     # ── Step 6: total distance per route-day ──────────────────────────────
     route_dist = deduped.groupby(route_day_key, sort=False)["_seg_dist_km"].sum()
 
-    # ── Step 7: broadcast back to every row in the original df ────────────
-    # Many-to-one left merge preserves df's row count and order.
-    # Using .values strips the merge's RangeIndex so assignment aligns
-    # positionally with df's original (possibly non-contiguous) index.
+    # ── Step 7: broadcast back to every row of the original df ────────────
+    # Many-to-one left merge (route_dist has one row per route-day).
+    # Using .values strips the merge's RangeIndex, preserving df's index.
     lookup = route_dist.to_frame(name=dist_label).reset_index()
     df[dist_label] = (
         df[route_day_key].merge(lookup, on=route_day_key, how="left")[dist_label].values

@@ -1,17 +1,19 @@
-"""Route-level and stop-level features for delivery route analysis.
+"""Stop-sequence and route-load features for delivery route analysis.
 
-This module provides two families of features:
+This module provides two families of features, both operating at the
+*stop* level (each unique address is one stop):
 
 Stop-sequence features
     Assign each row a 1-based stop order and a normalized route-progress
-    ratio, treating each unique address as one *stop* within a
-    terminal-route-day.  All parcels at the same stop receive the same
-    values.  See :func:`add_stop_sequence_features` and
+    ratio within a terminal-route-day.  All parcels at the same stop
+    receive the same values.
+    See :func:`add_stop_sequence_features` and
     :func:`add_stop_seq_features_in_time_win`.
 
 Route-day load features
-    Compute the number of unique stops and unique parcel PINs on a route
-    for a given calendar day.  See :func:`add_route_load_features`.
+    Compute the number of unique stops and the parcel count on a route
+    for a given operational day [START_TIME, next START_TIME).
+    See :func:`add_route_load_features`.
 
 A stop is defined by the unique combination of address columns in ``STOP_KEY``:
     (street_num_numeric, full_street_name, municip_nam, prov)
@@ -182,9 +184,6 @@ def add_stop_seq_features_in_time_win(
 ) -> pd.DataFrame:
     """Add stop sequence features from a time-windowed copy back to all rows.
 
-    Mirrors ``_add_route_seq_features_in_time_win`` in preprocessing.py [deleted?], but
-    operates at the *stop* level rather than the *parcel* level.
-
     The stop ordering is computed only on scans that fall inside the delivery
     time window (``start_time`` to ``end_time``).  Rows outside the window are
     kept in the output but receive NaN for both sequence columns.
@@ -254,8 +253,11 @@ def add_route_load_features(
 
     For each operational route-day, computes:
 
-    * ``route_num_stops``   — number of distinct delivery addresses visited.
-    * ``route_num_parcels`` — number of distinct parcel PINs attempted.
+    * ``route_num_stops``       — number of distinct delivery addresses visited.
+    * ``log_route_num_stops``   — log1p transform of the above.
+    * ``route_num_parcels``     — number of parcel rows attempted (not unique PINs,
+                                  since the same PIN may appear at different addresses).
+    * ``log_route_num_parcels`` — log1p transform of the above.
 
     The operational day mirrors ``_add_route_daily_load_in_operational_day``:
     timestamps are shifted back by *start_time* and floored to the calendar
@@ -274,7 +276,7 @@ def add_route_load_features(
     num_stops_label:
         Output column name for the unique stop count per operational route-day.
     num_parcels_label:
-        Output column name for the unique parcel (PIN) count per operational route-day.
+        Output column name for the parcel row count per operational route-day.
     address_key:
         Column names that together identify one unique stop.
     route_key:
@@ -291,7 +293,8 @@ def add_route_load_features(
     Returns
     -------
     pd.DataFrame
-        Input df with *num_stops_label* and *num_parcels_label* added (no copy).
+        Input df with *num_stops_label*, ``log_<num_stops_label>``,
+        *num_parcels_label*, and ``log_<num_parcels_label>`` added (no copy).
         Rows with any NaN in *address_key* are excluded from the stop count.
     """
     if route_key is None:
@@ -341,9 +344,9 @@ def add_route_load_features(
     )
     df["log_" + num_stops_label] = np.log1p(df[num_stops_label])
 
-    # ── Parcel count: unique PINs per operational route-day ────────────────
-    # df[num_parcels_label] = df.groupby(route_day_key)[pin_col].transform("nunique")
-    # Counting the number of rows instead of number of unique pins (Saw the same pin for two different addresses at the same day!)
+    # ── Parcel count: row count per operational route-day ─────────────────
+    # Uses transform("count") rather than nunique because the same PIN can
+    # appear at different addresses on the same day (valid distinct attempts).
     df[num_parcels_label] = df.groupby(route_day_key)[pin_col].transform("count")
     df["log_" + num_parcels_label] = np.log1p(df[num_parcels_label])
 
