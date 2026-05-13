@@ -112,7 +112,7 @@ def add_route_features(
 
     df["parcel_to_stop"] = df[num_parcels_label] / df[num_stops_label].replace(0, pd.NA)
 
-    df["stop_density"] = df[num_stops_label] / df[dist_label].replace(0, pd.NA)
+    df["stop_density"] = df[dist_label] / df[num_stops_label].replace(0, pd.NA)
 
     print("  Route features added successfully.")
     return df
