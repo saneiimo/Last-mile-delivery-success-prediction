@@ -5,7 +5,7 @@ import holidays  # pyright: ignore[reportMissingImports]
 import numpy as np
 from astral import LocationInfo  # pyright: ignore[reportMissingImports]
 from astral.sun import sun  # pyright: ignore[reportMissingImports]
-from src.config.config import EVENT_DATETIME_FORMAT
+from src.config.config import EVENT_DATETIME_FORMAT, DATETIME_COL
 
 _DOW_DUMMY_PREFIX = "is"
 
@@ -180,7 +180,7 @@ def add_days_to_nearest_holiday(
 
 def add_sun_time_features(
     df: pd.DataFrame,
-    datetime_col: str = "event_datetime",
+    datetime_col: str = DATETIME_COL,
     city: str = "Toronto",
     region: str = "Canada",
     timezone: str = "America/Toronto",
@@ -188,7 +188,44 @@ def add_sun_time_features(
     longitude: float = -79.3832,
     copy_df: bool = True,
 ) -> pd.DataFrame:
-    """Add sunrise/sunset based features including minutes-after-sunrise."""
+    """Add sunrise/sunset-based time features for each event.
+
+    Computes solar times for each unique date using the given geographic
+    location, then merges them back onto the dataframe. Added columns:
+
+    - ``minutes_after_sunrise``: signed minutes elapsed since sunrise
+      (negative before sunrise, positive after).
+    - ``minutes_to_sunset``: signed minutes remaining until sunset
+      (positive before sunset, negative after).
+    - ``is_daytime``: 1 when the event falls between sunrise and sunset
+      (inclusive), 0 otherwise.
+
+    Parameters
+    ----------
+    df:
+        Input dataframe containing an event-datetime column.
+    datetime_col:
+        Name of the datetime column. Parsed with ``pd.to_datetime`` if not
+        already datetime64.
+    city:
+        City name passed to ``astral.LocationInfo``.
+    region:
+        Region/country name passed to ``astral.LocationInfo``.
+    timezone:
+        IANA timezone string used for solar calculations and tz-naive output.
+    latitude:
+        Geographic latitude of the location in decimal degrees.
+    longitude:
+        Geographic longitude of the location in decimal degrees.
+    copy_df:
+        When ``True`` (default) the function operates on a copy so the
+        caller's dataframe is not mutated.
+
+    Returns
+    -------
+    pd.DataFrame
+        DataFrame with the new columns appended.
+    """
     out = df.copy() if copy_df else df
     if not pd.api.types.is_datetime64_any_dtype(out[datetime_col]):
         out[datetime_col] = pd.to_datetime(out[datetime_col], errors="coerce")
@@ -213,6 +250,11 @@ def add_sun_time_features(
     out["minutes_after_sunrise"] = (
         out[datetime_col] - out["sunrise"]
     ).dt.total_seconds() / 60.0
-    out["is_before_sunrise"] = (out[datetime_col] < out["sunrise"]).astype("int8")
-    out["is_after_sunset"] = (out[datetime_col] > out["sunset"]).astype("int8")
+    out["minutes_to_sunset"] = (
+        out["sunset"] - out[datetime_col]
+    ).dt.total_seconds() / 60.0
+    # 1: daytime (sunrise <= event <= sunset), 0: nighttime
+    out["is_daytime"] = (
+        (out[datetime_col] >= out["sunrise"]) & (out[datetime_col] <= out["sunset"])
+    ).astype("int8")
     return out

@@ -2,11 +2,15 @@
 
 import pandas as pd
 import numpy as np
-from .time_features import add_time_features, add_holiday_flags
+from .time_features import (
+    add_time_features,
+    add_holiday_flags,
+    add_sun_time_features,
+    add_days_to_nearest_holiday,
+)
 from src.config.config import (
     SUCCESSFUL_REASON_CODE,
     FAILURE_REASON_CODE,
-    EVENT_DATETIME_FORMAT,
 )
 
 
@@ -14,6 +18,8 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     print(" - Building Basic Features")
     df = add_time_features(df)
     df = add_holiday_flags(df)
+    df = add_days_to_nearest_holiday(df)
+    df = add_sun_time_features(df)
     df = _add_address_features(df)
     df = _add_label(df)
     #    df = drop_invalid_rows(df)
