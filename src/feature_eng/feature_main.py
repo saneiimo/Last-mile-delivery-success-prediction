@@ -8,6 +8,7 @@ from .time_features import (
     add_sun_time_features,
     add_days_to_nearest_holiday,
 )
+from .weather_features import add_weather_features
 from src.config.config import (
     SUCCESSFUL_REASON_CODE,
     FAILURE_REASON_CODE,
@@ -20,6 +21,7 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     df = add_holiday_flags(df)
     df = add_days_to_nearest_holiday(df)
     df = add_sun_time_features(df)
+    df = add_weather_features(df)
     df = _add_address_features(df)
     df = _add_label(df)
     #    df = drop_invalid_rows(df)
