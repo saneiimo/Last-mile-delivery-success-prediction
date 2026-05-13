@@ -15,9 +15,20 @@ cold, high winds).  Two Open-Meteo endpoints are used:
   for — i.e. forecast-style data, not reanalysis.
 
 Both endpoints expose the same logical variables; minor naming differences
-(``windspeed_10m_max`` vs ``wind_speed_10m_max``, ``weathercode`` vs
-``weather_code``) are normalised internally so callers always see a consistent
-set of column names.
+between endpoints (``windspeed_10m_max`` vs ``wind_speed_10m_max``,
+``weathercode`` vs ``weather_code``) are resolved internally.  All output
+columns carry an explicit unit suffix so the physical meaning is unambiguous
+(e.g. ``precipitation_sum_mm``, ``snowfall_sum_cm``).
+
+**Unit note — precipitation (mm) vs snowfall (cm)**
+
+``precipitation_sum_mm`` is the liquid-water equivalent of everything that fell
+(rain + melted snow).  ``snowfall_sum_cm`` is the physical snow depth before
+melting.  A typical snowfall yields ~7 cm of snow per 1 mm of water, so a
+heavy 7 cm snowstorm shows as only ~1 mm of precipitation — both columns
+capture different aspects of the same event and should be kept as separate
+features.  Source: `Open-Meteo historical weather API
+<https://open-meteo.com/en/docs/historical-weather-api>`_.
 
 Usage
 -----
@@ -76,15 +87,30 @@ _FORECAST_DAILY_VARS = [
     "weather_code",  # forecast name — normalised on ingest
 ]
 
-# Canonical column names used throughout this module (and in the output df).
+# Canonical output column names (unit-suffixed) used throughout this module.
+# Precipitation uses mm (liquid-water equivalent); snowfall uses cm (snow depth).
+# These differ by design — see the module docstring for the explanation.
 WX_COLS = [
-    "temperature_2m_max",  # max air temp at 2 m height (°C)
-    "temperature_2m_min",  # min air temp at 2 m height (°C)
-    "precipitation_sum",  # total rain + snow (mm)
-    "snowfall_sum",  # total snowfall (cm)
-    "windspeed_10m_max",  # max wind speed at 10 m height (km/h)
-    "weathercode",  # WMO weather interpretation code (int)
+    "temperature_2m_max_c",    # max air temp at 2 m height (°C)
+    "temperature_2m_min_c",    # min air temp at 2 m height (°C)
+    "precipitation_sum_mm",    # total daily liquid-equiv. precipitation (mm)
+    "snowfall_sum_cm",         # total daily snow depth accumulation (cm)
+    "windspeed_10m_max_kmh",   # max wind speed at 10 m height (km/h)
+    "weathercode",             # WMO weather interpretation code (dimensionless)
 ]
+
+# Mapping from raw API names (both archive and forecast) to canonical names.
+# Handles both the archive/forecast naming difference and the unit suffixes.
+_CANONICAL_RENAME: dict[str, str] = {
+    "temperature_2m_max":  "temperature_2m_max_c",
+    "temperature_2m_min":  "temperature_2m_min_c",
+    "precipitation_sum":   "precipitation_sum_mm",
+    "snowfall_sum":        "snowfall_sum_cm",
+    "windspeed_10m_max":   "windspeed_10m_max_kmh",   # archive name
+    "wind_speed_10m_max":  "windspeed_10m_max_kmh",   # forecast name
+    "weathercode":         "weathercode",              # archive name (kept as-is)
+    "weather_code":        "weathercode",              # forecast name
+}
 
 # ---------------------------------------------------------------------------
 # WMO weather-code groups used to derive binary flags
@@ -145,14 +171,14 @@ _ADVERSE_CODES: frozenset[int] = frozenset(
 # ---------------------------------------------------------------------------
 
 
-def _normalise_wx_columns(df: pd.DataFrame) -> pd.DataFrame:
-    """Rename forecast-API column names to the canonical archive names."""
-    return df.rename(
-        columns={
-            "wind_speed_10m_max": "windspeed_10m_max",
-            "weather_code": "weathercode",
-        }
-    )
+def _rename_to_canonical(df: pd.DataFrame) -> pd.DataFrame:
+    """Rename raw API column names to canonical unit-suffixed output names.
+
+    Handles both the archive/forecast endpoint naming difference and the
+    addition of unit suffixes (e.g. ``precipitation_sum`` → ``precipitation_sum_mm``).
+    Unknown columns are left untouched.
+    """
+    return df.rename(columns=_CANONICAL_RENAME)
 
 
 def _fetch_archive(
@@ -195,7 +221,7 @@ def _fetch_archive(
     daily = resp.json()["daily"]
     out = pd.DataFrame(daily).rename(columns={"time": "date"})
     out["date"] = pd.to_datetime(out["date"])
-    return out
+    return _rename_to_canonical(out)
 
 
 def _fetch_forecast(
@@ -246,7 +272,7 @@ def _fetch_forecast(
     daily = resp.json()["daily"]
     out = pd.DataFrame(daily).rename(columns={"time": "date"})
     out["date"] = pd.to_datetime(out["date"])
-    return _normalise_wx_columns(out)
+    return _rename_to_canonical(out)
 
 
 def _fetch_weather_for_terminal(
@@ -364,19 +390,24 @@ def add_weather_features(
 
     Added columns
     -------------
-    temperature_2m_max : float
+    temperature_2m_max_c : float
         Maximum daily air temperature at 2 m height (°C).
-    temperature_2m_min : float
+    temperature_2m_min_c : float
         Minimum daily air temperature at 2 m height (°C).
-    precipitation_sum : float
-        Total daily liquid-equivalent precipitation (rain + snow, mm).
-    snowfall_sum : float
-        Total daily snowfall (cm).
-    windspeed_10m_max : float
+    precipitation_sum_mm : float
+        Total daily liquid-water-equivalent precipitation (rain + snowmelt, mm).
+        Note: this is *not* the same as snowfall depth — it is the water content.
+    snowfall_sum_cm : float
+        Total daily snow depth accumulation (cm).  Roughly 7 cm ≈ 1 mm of
+        liquid-water equivalent, but the ratio varies with snow density.
+        Source: `Open-Meteo historical weather API
+        <https://open-meteo.com/en/docs/historical-weather-api>`_.
+    windspeed_10m_max_kmh : float
         Maximum daily wind speed at 10 m height (km/h).
     weathercode : int
         WMO weather interpretation code for the most severe condition of
-        the day.  See :data:`WX_COLS` for a full code table.
+        the day (dimensionless).  See the module-level comment for the full
+        code table.
     is_precipitation : int8
         1 when any precipitation occurred, 0 otherwise.
     is_snowing : int8

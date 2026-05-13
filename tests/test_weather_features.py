@@ -141,11 +141,11 @@ def test_live_last_10_days():
     display_cols = [
         "event_datetime",
         "terminal_id",
-        "temperature_2m_max",
-        "temperature_2m_min",
-        "precipitation_sum",
-        "snowfall_sum",
-        "windspeed_10m_max",
+        "temperature_2m_max_c",
+        "temperature_2m_min_c",
+        "precipitation_sum_mm",
+        "snowfall_sum_cm",
+        "windspeed_10m_max_kmh",
         "weathercode",
         "is_precipitation",
         "is_snowing",
@@ -236,7 +236,7 @@ def test_derived_flags_correct_from_wmo_codes():
     df_flags = pd.DataFrame({"weathercode": list(codes)})
     df_flags = _add_derived_wx_flags(df_flags)
 
-    print("\n=== DERIVED FLAGS TEST: CODE → FLAGS ===")
+    print("\n=== DERIVED FLAGS TEST: CODE -> FLAGS ===")
     print(
         df_flags[
             ["weathercode", "is_precipitation", "is_snowing", "is_adverse_weather"]
@@ -288,15 +288,17 @@ def test_forecast_column_names_normalised():
     with patch("src.feature_eng.weather_features.requests.get", return_value=mock_resp):
         out = add_weather_features(df, use_forecast=True)
 
-    assert "windspeed_10m_max" in out.columns, "windspeed_10m_max column missing."
+    assert "windspeed_10m_max_kmh" in out.columns, "windspeed_10m_max_kmh column missing."
     assert "weathercode" in out.columns, "weathercode column missing."
-    assert (
-        "wind_speed_10m_max" not in out.columns
-    ), "Raw forecast name leaked into output."
+    assert "wind_speed_10m_max" not in out.columns, "Raw forecast name leaked into output."
     assert "weather_code" not in out.columns, "Raw forecast name leaked into output."
+    assert "windspeed_10m_max" not in out.columns, "Non-unit-suffixed name leaked into output."
+    assert "precipitation_sum_mm" in out.columns, "precipitation_sum_mm column missing."
+    assert "snowfall_sum_cm" in out.columns, "snowfall_sum_cm column missing."
+    assert "temperature_2m_max_c" in out.columns, "temperature_2m_max_c column missing."
 
     print("\n=== FORECAST NORMALISATION: OUTPUT COLUMNS ===")
-    print([c for c in out.columns if "wind" in c or "weather" in c or "code" in c])
+    print([c for c in out.columns if any(x in c for x in ("wind", "weather", "code", "_mm", "_cm", "_c"))])
 
 
 def test_graceful_on_api_failure():
@@ -338,13 +340,13 @@ def test_graceful_on_api_failure():
     print("\n=== GRACEFUL FAILURE: GOOD terminal rows ===")
     print(
         good_rows[
-            ["event_datetime", "terminal_id", "temperature_2m_max", "weathercode"]
+            ["event_datetime", "terminal_id", "temperature_2m_max_c", "weathercode"]
         ].to_string(index=False)
     )
     print("\n=== GRACEFUL FAILURE: BAD terminal rows (should all be NaN) ===")
     print(
         bad_rows[
-            ["event_datetime", "terminal_id", "temperature_2m_max", "weathercode"]
+            ["event_datetime", "terminal_id", "temperature_2m_max_c", "weathercode"]
         ].to_string(index=False)
     )
 
@@ -352,5 +354,5 @@ def test_graceful_on_api_failure():
         good_rows[WX_COLS].notna().all(axis=None)
     ), "GOOD terminal has unexpected NaN values."
     assert (
-        bad_rows["temperature_2m_max"].isna().all()
+        bad_rows["temperature_2m_max_c"].isna().all()
     ), "BAD terminal should have NaN weather."
