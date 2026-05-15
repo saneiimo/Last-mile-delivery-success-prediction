@@ -15,7 +15,7 @@ from src.config.config import (
     DELIVERY_FLAG_COL,
     FAILED_FLAG_COL,
     ALPHA,
-    EVENT_DATETIME_FORMAT
+    EVENT_DATETIME_FORMAT,
 )
 
 
@@ -340,6 +340,18 @@ def _impute_features_from_train(
                     ),
                     stacklevel=2,
                 )
+        # -- Familiarity rate imputation --
+        # fam_score_*_rate columns contain NaN when the driver had zero historical
+        # stops within BANDWIDTH_CAP_KM in the lookback window — i.e., the driver
+        # is operating in a completely unfamiliar area with no local track record.
+        # Imputed with the training-set global fail rate (P(fail | delivery)),
+        # following the same convention as rolling rate features when their prior
+        # column is absent or itself NaN.
+        # fam_score_*_volume columns never contain NaN (0 when no history) and
+        # are not listed in any label set, so they pass through untouched.
+        elif col.startswith("fam_score_") and col.endswith("_rate"):
+            imputation_values[col] = global_fail_rate
+
         elif in_rate:
             if "mean" not in col:
                 warnings.warn(
