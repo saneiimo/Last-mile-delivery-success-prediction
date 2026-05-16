@@ -134,7 +134,12 @@ def adaptive_bandwidth(
     """
     n = len(distances_within_cap_rad)
     if n >= k:
-        return float(distances_within_cap_rad[k - 1])
+        bw = float(distances_within_cap_rad[k - 1])
+        # k-th distance is 0 when k or more historical stops share the exact
+        # same coordinates as each other (e.g. undeduplicated GPS scans at
+        # the same address).  A zero bandwidth makes the Gaussian kernel
+        # undefined; fall back to the cap so computation remains stable.
+        return bw if bw > 0.0 else float(bandwidth_cap_rad)
     return float(bandwidth_cap_rad)
 
 

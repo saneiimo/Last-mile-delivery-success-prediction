@@ -147,6 +147,15 @@ The data flows through four modules in this package:
                            — Orchestration entry point.  Reads config, calls
                              compute_lambdas() exactly once, logs the active
                              λ values, and drives familiarity_features.
+                             Accepts a ``deduplicate`` toggle: when True,
+                             temporal near-duplicates (same address, same
+                             outcome, within 1-minute window) are collapsed
+                             via ``dedup_temporal_duplicates`` before the
+                             KDE history is built, preventing the same
+                             physical stop from inflating weighted sums.
+                             Features are written back to all original rows —
+                             dropped duplicates inherit from their
+                             address-matched representative.
 
 Downstream integration is in src/modeling/splits.py: the _impute_features_from_train
 function fills NaN rate values (zero-history stops) with the training-set
