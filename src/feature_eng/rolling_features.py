@@ -103,8 +103,11 @@ def add_rolling_fail_rates(
         print(f"\t\t--> Finished adding rolling features for {feature_name}.\n")
 
     print("✓ Rolling features added successfully.\n")
-    # Consolidate fragmented blocks accumulated across all merge iterations.
-    return df.copy()
+    # Intentionally no df.copy() here: consolidating all merge-accumulated
+    # blocks into a single contiguous array requires allocating the full df
+    # size again and fails with MemoryError on large datasets.  Fragmented
+    # blocks are already in memory and functionally correct.
+    return df
 
 
 def smooth_fail_rates(
@@ -697,7 +700,8 @@ def add_rolling_fail_rates_efficient(
         print(f"\t\t--> Finished adding rolling features for {feature_name}.\n")
 
     print("✓ Rolling features added successfully.\n")
-    return df.copy()
+    # Intentionally no df.copy() here: see note in add_rolling_fail_rates.
+    return df
 
 
 def _aggregate_daily_efficient(

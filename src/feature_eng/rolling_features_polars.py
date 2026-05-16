@@ -124,7 +124,11 @@ def add_rolling_fail_rates_polars(
         print(f"\t\t--> Finished adding rolling features for {feature_name}.\n")
 
     print("Rolling features added successfully (polars).\n")
-    return df.copy()
+    # Intentionally no df.copy() here: consolidating all merge-accumulated
+    # blocks into a single contiguous array requires allocating the full df
+    # size again and fails with MemoryError on large datasets.  Fragmented
+    # blocks are already in memory and functionally correct.
+    return df
 
 
 # ── helpers ───────────────────────────────────────────────────────────────
