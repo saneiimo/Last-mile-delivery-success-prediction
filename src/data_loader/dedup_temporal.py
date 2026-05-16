@@ -54,6 +54,11 @@ DEFAULT_ADDRESS_KEY: tuple[str, ...] = (
 
 OUTCOME_COL = "ifFailed_dlvry"
 
+# Column name added to the dedup'd df when return_cluster_id=True.
+# Each kept row receives its cluster ID here; callers use it as a join key
+# to write computed results back to every row of the original df.
+CLUSTER_ID_COL: str = "_dedup_cluster_id"
+
 
 def dedup_temporal_duplicates(
     df: pd.DataFrame,
@@ -62,7 +67,8 @@ def dedup_temporal_duplicates(
     temporal_radius: pd.Timedelta | str = pd.Timedelta("1min"),
     address_key: tuple[str, ...] | list[str] = DEFAULT_ADDRESS_KEY,
     outcome_col: str = OUTCOME_COL,
-) -> pd.DataFrame:
+    return_cluster_id: bool = False,
+) -> "pd.DataFrame | tuple[pd.DataFrame, pd.Series]":
     """
     Drop near-duplicate delivery attempts at the same address.
 
@@ -79,12 +85,31 @@ def dedup_temporal_duplicates(
         Columns that together identify a unique address.
     outcome_col : str
         Binary outcome column (0 = success, 1 = failure).
+    return_cluster_id : bool, default False
+        When True, return a tuple ``(deduped_df, cluster_id_series)`` instead
+        of just the deduped DataFrame.
+
+        ``deduped_df`` gains a ``CLUSTER_ID_COL`` column holding the integer
+        cluster ID of each kept row.
+
+        ``cluster_id_series`` is indexed by the **original** df's index and
+        assigns a cluster ID to **every** row — including those that were
+        dropped.  Dropped rows receive the same cluster ID as the kept
+        representative of their cluster.  Callers can use this for an exact
+        1-to-1 write-back join: build a lookup keyed by ``CLUSTER_ID_COL``
+        on the enriched deduped df, then index it with ``cluster_id_series``
+        to assign the correct result to every original row.
 
     Returns
     -------
     pd.DataFrame
-        De-duplicated DataFrame with the original index preserved.
+        De-duplicated DataFrame with reset index.
         Rows that survive are the first row of each uniform-outcome cluster.
+        When ``return_cluster_id=True``, also contains ``CLUSTER_ID_COL``.
+    pd.Series (only when return_cluster_id=True)
+        Cluster ID for every row of the input df, indexed by df's original
+        index.  Values are positive integers; rows in the same temporal
+        cluster share the same ID.
     """
     if isinstance(temporal_radius, str):
         temporal_radius = pd.Timedelta(temporal_radius)
@@ -130,6 +155,16 @@ def dedup_temporal_duplicates(
 
     keep_sorted = gap_same_outcome > temporal_radius
 
+    # ── Cluster ID computation ────────────────────────────────────────────
+    # keep_sorted is True at the start of every new cluster.  Its cumulative
+    # sum gives each cluster a unique, monotonically increasing integer ID
+    # (computed in sorted order).  We then map those IDs back to the original
+    # row positions using the 'order' permutation (order[i] = original pos of
+    # sorted row i), so cluster_id_orig[j] is the cluster ID of original row j.
+    cluster_id_sorted = keep_sorted.cumsum().to_numpy()
+    cluster_id_orig = np.empty(len(df), dtype=np.intp)
+    cluster_id_orig[order] = cluster_id_sorted
+
     # Map keep mask back to original row positions and filter df directly —
     # avoids a second sort of the full frame.
     keep_orig = np.zeros(len(df), dtype=bool)
@@ -143,6 +178,18 @@ def dedup_temporal_duplicates(
         f"({n_dropped:,} duplicates removed, "
         f"radius={temporal_radius})"
     )
+
+    if return_cluster_id:
+        # Attach cluster ID to each kept row in the result.
+        # cluster_id_orig[keep_orig] gives IDs in the same original-df order
+        # that df.loc[keep_orig] preserves, so the assignment is positionally
+        # aligned with result after reset_index.
+        result[CLUSTER_ID_COL] = cluster_id_orig[keep_orig]
+        cluster_id_series = pd.Series(
+            cluster_id_orig, index=df.index, name=CLUSTER_ID_COL
+        )
+        return result, cluster_id_series
+
     return result
 
 
