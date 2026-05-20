@@ -13,9 +13,8 @@ test_fam_rate_nan_filled_after_imputation
     any ``fam_score_*_rate`` column.
 
 test_fam_rate_imputed_with_global_fail_rate
-    The imputed values equal the training-set global fail rate
-    (P(fail | delivery)), consistent with the convention for rolling rate
-    features when their prior column is absent.
+    Without driver-id columns present, imputed values equal the training-set
+    global fail rate (P(fail | delivery)) — the scalar fallback path.
 
 test_fam_volume_not_touched
     ``fam_score_*_volume`` columns contain no NaN to begin with and are
@@ -25,6 +24,18 @@ test_non_fam_rate_columns_unaffected
     A regular rolling-rate column that is explicitly in rate_labels still
     follows the existing row-wise-prior imputation path and is not affected
     by the familiarity block.
+
+test_fam_rate_cascade_uses_route_rate
+    When ``terminal_id`` / ``route_id`` are present, NaN fam rates are imputed
+    with the training-set fail rate for that (terminal_id, route_id) pair.
+
+test_fam_rate_cascade_falls_back_to_terminal
+    When the (terminal_id, route_id) pair is unseen in training, imputation
+    falls back to the terminal-level training fail rate.
+
+test_fam_rate_cascade_falls_back_to_global
+    When neither the route pair nor the terminal appear in training data,
+    imputation falls back to the global fail rate.
 """
 from __future__ import annotations
 
@@ -220,4 +231,138 @@ def test_non_fam_columns_receive_zero_imputation():
         )
 
     assert imputation_values.get("deliveries_7d_sum_route") == 0.0
-    assert test_f["deliveries_7d_sum_route"].notna().all()
+    assert bool(test_f["deliveries_7d_sum_route"].notna().all())
+
+
+# ---------------------------------------------------------------------------
+# Cascade imputation tests (terminal_id / route_id present)
+# ---------------------------------------------------------------------------
+
+
+def _base_row(terminal_id: int, route_id: int, delivered: int, failed: int) -> dict:
+    return {
+        "terminal_id": terminal_id,
+        "route_id": route_id,
+        "ifDelivery": delivered,
+        "ifFailed_dlvry": failed,
+        "fam_score_7d_5nn_volume": 1.0,
+        "fam_score_7d_5nn_rate": np.nan,
+    }
+
+
+def _make_cascade_train() -> pd.DataFrame:
+    """
+    Training split with controlled per-route fail rates.
+
+    Route (1, 1): 10 deliveries, 0 failures  → raw rate = 0.0
+    Route (1, 2): 10 deliveries, 10 failures → raw rate = 1.0
+    Terminal (1): 20 deliveries, 10 failures  → raw rate = 0.5
+    Global fail rate: 10 / 20 = 0.5
+
+    After Bayesian smoothing (α_route=25, α_terminal=50, gfr=0.5):
+      route (1,1): (0  + 25×0.5) / (10 + 25) = 12.5 / 35
+      route (1,2): (10 + 25×0.5) / (10 + 25) = 22.5 / 35
+      terminal 1:  (10 + 50×0.5) / (20 + 50) = 35   / 70 = 0.5
+    """
+    rows = (
+        [_base_row(1, 1, 1, 0)] * 10   # all succeed
+        + [_base_row(1, 2, 1, 1)] * 10  # all fail
+    )
+    return pd.DataFrame(rows)
+
+
+# Smoothing parameters matching ALPHA in config (used in expected-value calculations).
+_ALPHA_ROUTE = 25.0
+_ALPHA_TERMINAL = 50.0
+_CASCADE_GFR = 0.5  # 10 failures / 20 deliveries in _make_cascade_train
+
+
+def test_fam_rate_cascade_uses_route_rate():
+    """NaN fam rates are imputed with the Bayesian-smoothed (terminal_id, route_id) rate."""
+    train_df = _make_cascade_train()
+
+    # Test rows: all fam rates NaN, one row per route.
+    test_df = pd.DataFrame([_base_row(1, 1, 1, 0), _base_row(1, 2, 1, 1)])
+    val_df = test_df.copy()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        _, _, test_f, _ = _impute_features_from_train(
+            train_df=train_df,
+            valid_df=val_df,
+            test_df=test_df,
+            delivery_labels=[],
+            failed_labels=[],
+            rate_labels=[],
+            global_key="global",
+        )
+
+    col = "fam_score_7d_5nn_rate"
+    # Route (1,1): (0 + 25×0.5) / (10 + 25) = 12.5/35
+    expected_11 = (0 + _ALPHA_ROUTE * _CASCADE_GFR) / (10 + _ALPHA_ROUTE)
+    # Route (1,2): (10 + 25×0.5) / (10 + 25) = 22.5/35
+    expected_12 = (10 + _ALPHA_ROUTE * _CASCADE_GFR) / (10 + _ALPHA_ROUTE)
+
+    assert abs(test_f.loc[0, col] - expected_11) < 1e-10, (
+        f"Route(1,1): expected {expected_11:.6f}, got {test_f.loc[0, col]}"
+    )
+    assert abs(test_f.loc[1, col] - expected_12) < 1e-10, (
+        f"Route(1,2): expected {expected_12:.6f}, got {test_f.loc[1, col]}"
+    )
+    # Smoothing must have pulled rates away from raw 0.0 and 1.0.
+    assert test_f.loc[0, col] > 0.0, "Smoothing should push 0-failure route above 0.0"
+    assert test_f.loc[1, col] < 1.0, "Smoothing should push all-failure route below 1.0"
+
+
+def test_fam_rate_cascade_falls_back_to_terminal():
+    """Route unseen in training → impute with Bayesian-smoothed terminal fail rate."""
+    train_df = _make_cascade_train()
+
+    # Test row: terminal=1 but route=999 (unseen combination).
+    test_df = pd.DataFrame([_base_row(1, 999, 1, 0)])
+    val_df = test_df.copy()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        _, _, test_f, _ = _impute_features_from_train(
+            train_df=train_df,
+            valid_df=val_df,
+            test_df=test_df,
+            delivery_labels=[],
+            failed_labels=[],
+            rate_labels=[],
+            global_key="global",
+        )
+
+    # Terminal 1: (10 + 50×0.5) / (20 + 50) = 35/70 = 0.5
+    expected = (10 + _ALPHA_TERMINAL * _CASCADE_GFR) / (20 + _ALPHA_TERMINAL)
+    assert abs(test_f.loc[0, "fam_score_7d_5nn_rate"] - expected) < 1e-10, (
+        f"Expected terminal fallback {expected:.6f}, got {test_f.loc[0, 'fam_score_7d_5nn_rate']}"
+    )
+
+
+def test_fam_rate_cascade_falls_back_to_global():
+    """Terminal unseen in training → impute with global training fail rate."""
+    train_df = _make_cascade_train()
+    # global_fail_rate = 10 / 20 = 0.5
+
+    # Test row: terminal=99 — completely unseen.
+    test_df = pd.DataFrame([_base_row(99, 99, 1, 0)])
+    val_df = test_df.copy()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        _, _, test_f, _ = _impute_features_from_train(
+            train_df=train_df,
+            valid_df=val_df,
+            test_df=test_df,
+            delivery_labels=[],
+            failed_labels=[],
+            rate_labels=[],
+            global_key="global",
+        )
+
+    # Falls all the way back to global fail rate = 0.5
+    assert abs(test_f.loc[0, "fam_score_7d_5nn_rate"] - 0.5) < 1e-10, (
+        f"Expected global fallback 0.5, got {test_f.loc[0, 'fam_score_7d_5nn_rate']}"
+    )
