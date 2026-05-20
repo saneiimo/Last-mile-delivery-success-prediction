@@ -7,6 +7,7 @@ FILE_NAME = "data_extract_new.txt"
 ADD_NAME = "address_ranges_can_wide.txt"
 AGEFSA_NAME = "AgeFSA.csv"
 PROCESSED_NAME = "df_new.parquet"
+CENSUS_ENRICHED_NAME = "df_deduped_census.parquet"  # output of the census enrichment pipeline
 PCCF_FILENAME = "pccf_fccp_V2503_2021.txt"
 PCCF_RETIRED_FILENAME = "pccf_retired_fccp_retraite_V2503_2021.txt"
 SURVEY_DATA = "98-401-X2021006_English_CSV_data_Ontario.csv"

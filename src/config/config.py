@@ -27,9 +27,11 @@ import re
 
 
 TRAIN_VAL_TEST = [0.7, 0.15, 0.15]
+LAT_COL = "gps_latitude"
+LON_COL = "gps_longitude"
 DATE_COL = "event_date"
 DATETIME_COL = "event_datetime"
-ROUTE_ID = "route_id"
+ROUTE_ID = ["terminal_id", "route_id"]
 DELIVERY_FLAG_COL = "ifDelivery"
 FAILED_FLAG_COL = "ifFailed_dlvry"
 
@@ -97,19 +99,19 @@ ROLLING_DROP_POLICY = {
 ALPHA = {
     "terminal": 50.0,
     "FSA": 30.0,
-    "p_code": 20.0,
+    "p_code": 10.0,
     "street": 10.0,
     "building": 5.0,
-    "route": 25.0,
-    "dow_FSA": 40.0,
-    "dow": 50,
+    "route": 20.0,
+    "dow_FSA": 30.0,
+    "dow": 30,
 }
 # Used in computing SE(fail_rate) and log(deliveries)
 # for the first day of data, global deliveries is 0, so it is used to avoid
 # division by zero that leads to inf SE.
 ALPHA_N_GLOBAL = 5
 
-TIME_WINDOWS = [None, 1, 5, 10, 20]
+TIME_WINDOWS = [None, 1, 5, 10, 20, 60]
 
 
 # If your province column sometimes has full names, map them to 2-letter codes.
