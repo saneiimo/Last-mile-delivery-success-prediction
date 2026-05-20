@@ -285,6 +285,20 @@ def _impute_features_from_train(
     **Delivery / failed count features** (in ``delivery_labels`` or ``failed_labels``):
     Names containing ``sum`` are filled with 0. Others only raise a warning.
 
+    **Familiarity rate features** (``fam_score_*_rate``):
+    NaN when the driver had zero historical stops within the spatial cap — i.e., completely
+    unfamiliar territory. Imputed with a Bayesian-smoothed cascade:
+
+    ``smoothed = (n_failed + α × global_rate) / (n_delivered + α)``
+
+    (1) smoothed ``(terminal_id, route_id)`` fail rate  (α = ``ALPHA["route"]``),
+    (2) smoothed ``terminal_id`` fail rate               (α = ``ALPHA["terminal"]``),
+    (3) ``global_fail_rate``.
+
+    Smoothing pulls sparse routes toward the global prior so that a route with
+    only 1–2 observations doesn't dominate. Falls back to scalar ``global_fail_rate``
+    if ``terminal_id`` or ``route_id`` are absent from the data.
+
     **Rolling fail-rate features** (in ``rate_labels``):
     Names containing ``mean`` use row-wise imputation: swap the suffix after the last ``_``
     for ``global_key`` to get the prior column (e.g. ``fail_rate_10d_mean_FSA`` →
@@ -298,6 +312,8 @@ def _impute_features_from_train(
 
     For mean-rate columns imputed via a prior, ``imputation_values[col]`` stores the scalar
     global fail rate used when the row-wise prior is NaN (for logging, not the full rule).
+    For ``fam_score_*_rate``, ``imputation_values[col]`` stores ``global_fail_rate`` as the
+    final scalar fallback (the actual imputation is row-wise; see cascade above).
     """
     _validate_same_columns(
         train_df,
@@ -324,6 +340,39 @@ def _impute_features_from_train(
     imputation_values: dict[str, float] = {}
     # (feature_name, matching *_mean_{global_key} column on train/valid/test)
     mean_rate_rowwise: list[tuple[str, str]] = []
+    fam_rate_cols: list[str] = []
+
+    # Pre-compute Bayesian-smoothed driver-level fail rates from training data for
+    # fam_score_*_rate cascade: route → terminal → global.
+    # Formula: (n_failed + α × global_rate) / (n_delivered + α)
+    # This pulls sparse routes toward the global prior instead of trusting a raw
+    # rate from 1-2 deliveries.  α values come from the shared ALPHA config.
+    _has_driver_cols = (
+        "terminal_id" in train_df.columns and "route_id" in train_df.columns
+    )
+    if _has_driver_cols:
+        _alpha_route = alpha_by_feature.get("route", 25.0)
+        _alpha_terminal = alpha_by_feature.get("terminal", 50.0)
+        _train_dlvr = train_df[train_df[delivery_flag_col].eq(1)]
+
+        _route_stats = _train_dlvr.groupby(["terminal_id", "route_id"])[
+            failed_flag_col
+        ].agg(["sum", "count"])
+        _route_fail_rate_dict: dict = (
+            (_route_stats["sum"] + _alpha_route * global_fail_rate)
+            / (_route_stats["count"] + _alpha_route)
+        ).to_dict()
+
+        _terminal_stats = _train_dlvr.groupby("terminal_id")[failed_flag_col].agg(
+            ["sum", "count"]
+        )
+        _terminal_fail_rate_dict: dict = (
+            (_terminal_stats["sum"] + _alpha_terminal * global_fail_rate)
+            / (_terminal_stats["count"] + _alpha_terminal)
+        ).to_dict()
+    else:
+        _route_fail_rate_dict = {}
+        _terminal_fail_rate_dict = {}
 
     for col in train_df.columns:
         in_delivery_or_failed = col in delivery_labels_set or col in failed_labels_set
@@ -344,13 +393,11 @@ def _impute_features_from_train(
         # fam_score_*_rate columns contain NaN when the driver had zero historical
         # stops within BANDWIDTH_CAP_KM in the lookback window — i.e., the driver
         # is operating in a completely unfamiliar area with no local track record.
-        # Imputed with the training-set global fail rate (P(fail | delivery)),
-        # following the same convention as rolling rate features when their prior
-        # column is absent or itself NaN.
+        # Collected here; filled below via a route → terminal → global cascade.
         # fam_score_*_volume columns never contain NaN (0 when no history) and
         # are not listed in any label set, so they pass through untouched.
         elif col.startswith("fam_score_") and col.endswith("_rate"):
-            imputation_values[col] = global_fail_rate
+            fam_rate_cols.append(col)
 
         elif in_rate:
             if "mean" not in col:
@@ -405,6 +452,34 @@ def _impute_features_from_train(
             test_df_f[prior_col].fillna(global_fail_rate)
         )
         imputation_values[col] = float(global_fail_rate)
+
+    # Cascade imputation for fam_score_*_rate: route → terminal → global.
+    # All lookup dicts are fitted on training data only (no leakage).
+    if fam_rate_cols:
+        for split_df_f in (train_df_f, valid_df_f, test_df_f):
+            if _has_driver_cols:
+                route_keys = list(
+                    zip(split_df_f["terminal_id"], split_df_f["route_id"])
+                )
+                row_route_rate = pd.Series(
+                    [_route_fail_rate_dict.get(k, float("nan")) for k in route_keys],
+                    index=split_df_f.index,
+                    dtype="float64",
+                )
+                row_terminal_rate = split_df_f["terminal_id"].map(
+                    _terminal_fail_rate_dict
+                )
+                cascade = row_route_rate.fillna(row_terminal_rate).fillna(
+                    global_fail_rate
+                )
+            else:
+                cascade = pd.Series(
+                    global_fail_rate, index=split_df_f.index, dtype="float64"
+                )
+            for col in fam_rate_cols:
+                split_df_f[col] = split_df_f[col].fillna(cascade)
+        for col in fam_rate_cols:
+            imputation_values[col] = float(global_fail_rate)
 
     return train_df_f, valid_df_f, test_df_f, imputation_values
 
