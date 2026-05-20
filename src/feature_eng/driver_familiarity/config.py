@@ -15,13 +15,13 @@ from __future__ import annotations
 #   (2) Defines the hard spatial cutoff: no historical stop beyond this
 #       distance from a query point contributes to the familiarity score,
 #       regardless of k.  The BallTree candidate query uses this radius.
-BANDWIDTH_CAP_KM: float = 25.0
+BANDWIDTH_CAP_KM: float = 2.0
 
 # Look-back window for gathering a driver's historical stops.
-MAX_HISTORY_DAYS: int = 365
+MAX_HISTORY_DAYS: int = 180
 
 # List of k values (nearest-neighbour counts) for adaptive bandwidth.
-DEFAULT_K_NEIGHBORS: list[int] = [5, 10]
+DEFAULT_K_NEIGHBORS: list[int] = [3, 10, 20]
 
 # Rolling-window equivalents for exponential decay.
 #
@@ -29,7 +29,7 @@ DEFAULT_K_NEIGHBORS: list[int] = [5, 10]
 # only THRESHOLD_PCT of its original weight — directly analogous to using a
 # hard rolling window of d days.  A delivery made exactly d days ago is
 # assigned weight THRESHOLD_PCT; a delivery made today has weight 1.0.
-EQUIVALENT_DAYS: list[int] = [1, 3, 7, 10, 30, 90]
+EQUIVALENT_DAYS: list[int] = [1, 5, 10, 20, 60]
 
 # Weight-retention threshold used to convert each equivalent_days value into
 # a decay rate λ.
